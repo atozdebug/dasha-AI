@@ -124,11 +124,11 @@ export async function startCampaign(campaignId: number): Promise<StartCampaignRe
         const newRetryCount = (contact.retry_count || 0) + 1;
         const shouldRetry = !result.success && newRetryCount < maxRetries;
 
-        // When API returns success, call is scheduled/created, not completed
-        // Mark as 'in_progress' when call is successfully created
+        // When API returns success, call is initiated/scheduled
+        // Mark as 'completed' when call is successfully initiated (job is done from campaign perspective)
         // Mark as 'failed' if call creation failed
         updateCampaignContact(contact.id!, {
-          call_status: result.success ? 'in_progress' : 'failed',
+          call_status: result.success ? 'completed' : 'failed',
           retry_count: newRetryCount,
           last_attempt_at: new Date().toISOString(), // UTC timestamp
         });
@@ -149,10 +149,10 @@ export async function startCampaign(campaignId: number): Promise<StartCampaignRe
     const updatedContacts = getCampaignContacts(campaignId);
 
     // Check if there are any contacts that are still pending or can be retried
-    // Also check for in_progress contacts (calls that were created but not yet finished)
+    // Once a call is initiated, the contact is marked as 'completed'
+    // So we only need to check for pending or retriable failed contacts
     const remainingContacts = updatedContacts.filter((c) => {
       if (c.call_status === 'pending') return true;
-      if (c.call_status === 'in_progress') return true; // Calls in progress
       if (c.call_status === 'failed' && (c.retry_count || 0) < maxRetries) return true;
       return false;
     });
@@ -160,10 +160,11 @@ export async function startCampaign(campaignId: number): Promise<StartCampaignRe
     // Determine final status
     let finalStatus: 'pending' | 'running' | 'completed' | 'failed';
     if (remainingContacts.length === 0) {
-      // All contacts are either completed or exceeded max retries
+      // All contacts have been processed (either completed or exceeded max retries)
+      // Campaign is complete once all calls are initiated
       finalStatus = 'completed';
     } else {
-      // Some contacts are still pending, in_progress, or can be retried
+      // Some contacts are still pending or can be retried
       // If we successfully initiated at least one call, keep as running
       // Otherwise, mark as failed
       finalStatus = summary.successful > 0 ? 'running' : 'failed';
