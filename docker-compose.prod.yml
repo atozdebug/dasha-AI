@@ -1,0 +1,82 @@
+version: '3.8'
+
+# Production docker-compose using Docker Hub images
+# 
+# HOW ENVIRONMENT VARIABLES WORK:
+# - docker-compose automatically reads .env file from the same directory
+# - Syntax ${VARIABLE:-default} means: use .env value if exists, else use default
+# - Values in .env file will OVERRIDE the defaults shown here
+# - Create .env file with your actual values (see env.docker.example)
+#
+# SETUP:
+# 1. Update Docker Hub username in image names below
+# 2. Create .env file: cp env.docker.example .env && nano .env
+# 3. Run: docker-compose -f docker-compose.prod.yml pull
+# 4. Run: docker-compose -f docker-compose.prod.yml up -d
+
+services:
+  backend:
+    # Update this with your Docker Hub username
+    image: nitish192/dasha-voip-backend:latest
+    container_name: dasha-voip-backend
+    ports:
+      - "8081:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - DASHA_API_KEY=${DASHA_API_KEY}
+      - DASHA_APP_ID=${DASHA_APP_ID:-}
+      - DASHA_AGENT_ID=${DASHA_AGENT_ID:-}
+      - CALL_CONCURRENCY=${CALL_CONCURRENCY:-5}
+      - CALL_BATCH_SIZE=${CALL_BATCH_SIZE:-50}
+      - CALL_BATCH_DELAY_MS=${CALL_BATCH_DELAY_MS:-1000}
+      - CALL_MAX_RETRIES=${CALL_MAX_RETRIES:-5}
+      - CALL_RETRY_DELAY_MS=${CALL_RETRY_DELAY_MS:-5000}
+      - CALL_DEFAULT_PRIORITY=${CALL_DEFAULT_PRIORITY:-1}
+      - CALL_DEFAULT_DEADLINE_HOURS=${CALL_DEFAULT_DEADLINE_HOURS:-24}
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+      # CORS_ORIGIN: Reads from .env file, defaults to VM IP if not set
+      - CORS_ORIGIN=${CORS_ORIGIN:-http://140.238.243.178:8080}
+      - RATE_LIMIT_WINDOW_MS=${RATE_LIMIT_WINDOW_MS:-60000}
+      - RATE_LIMIT_MAX_REQUESTS=${RATE_LIMIT_MAX_REQUESTS:-100}
+    volumes:
+      - ./backend/data:/app/data
+      - ./backend/logs:/app/logs
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    networks:
+      - dasha-voip-network
+
+  frontend:
+    # Update this with your Docker Hub username
+    image: YOUR_DOCKERHUB_USERNAME/dasha-voip-frontend:latest
+    container_name: dasha-voip-frontend
+    ports:
+      - "8080:3001"
+    environment:
+      - NODE_ENV=production
+      # NEXT_PUBLIC_API_URL: Reads from .env file, defaults to VM IP if not set
+      # Note: This is runtime only, build-time value is set during docker build
+      - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-http://140.238.243.178:8081/api}
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3001', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    networks:
+      - dasha-voip-network
+
+networks:
+  dasha-voip-network:
+    driver: bridge
+
