@@ -5,6 +5,7 @@
 
 import { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 import { formatDateSync } from '../utils/dateFormatter';
 import { api } from '../api';
 
@@ -20,11 +21,17 @@ interface Campaign {
 
 export default function CampaignsPage() {
   const navigate = useNavigate();
+  const { user, logout } = useAuth();
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState<number | null>(null);
   const [deleting, setDeleting] = useState<number | null>(null);
+
+  const handleLogout = () => {
+    logout();
+    navigate('/login');
+  };
 
   useEffect(() => {
     loadCampaigns();
@@ -113,6 +120,7 @@ export default function CampaignsPage() {
               </h1>
               <p className="text-gray-600">
                 Manage your calling campaigns
+                {user && <span className="ml-2 text-sm">({user.username})</span>}
               </p>
             </div>
             <div className="flex space-x-3">
@@ -124,6 +132,12 @@ export default function CampaignsPage() {
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
                 </svg>
                 Create Campaign
+              </button>
+              <button
+                onClick={handleLogout}
+                className="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
+              >
+                Logout
               </button>
             </div>
           </div>

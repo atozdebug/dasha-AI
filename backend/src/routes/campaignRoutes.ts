@@ -4,6 +4,7 @@
  */
 
 import { Router, Request, Response } from 'express';
+import { authenticate } from '../modules/auth/authMiddleware';
 import {
   getAllCampaigns,
   getCampaign,
@@ -15,6 +16,9 @@ import {
 import { logger } from '../modules/config/logger';
 
 const router = Router();
+
+// All campaign routes require authentication
+router.use(authenticate);
 
 /**
  * GET /api/campaigns

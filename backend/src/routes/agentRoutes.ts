@@ -4,10 +4,14 @@
  */
 
 import { Router, Request, Response } from 'express';
+import { authenticate } from '../modules/auth/authMiddleware';
 import { fetchAgents } from '../modules/dasha/agentService';
 import { logger } from '../modules/config/logger';
 
 const router = Router();
+
+// All agent routes require authentication
+router.use(authenticate);
 
 /**
  * GET /api/agents

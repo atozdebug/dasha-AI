@@ -51,8 +51,10 @@ app.get('/health', (req, res) => {
 });
 
 // API routes
+import authRoutes from './routes/authRoutes';
 import campaignRoutes from './routes/campaignRoutes';
 import agentRoutes from './routes/agentRoutes';
+app.use('/api/auth', authRoutes);
 app.use('/api', apiRoutes);
 app.use('/api', campaignRoutes);
 app.use('/api', agentRoutes);
