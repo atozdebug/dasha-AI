@@ -98,7 +98,7 @@ export async function createCampaignOnly(
       total_contacts: validRows.length + invalidRows.length,
       completed_calls: 0,
     };
-    const campaignDbId = createCampaign(campaignRecord);
+    const campaignDbId = await createCampaign(campaignRecord);
 
     // Create campaign contacts
     const contacts: CampaignContactRecord[] = validRows.map((row) => ({
@@ -125,7 +125,7 @@ export async function createCampaignOnly(
     });
 
     // Save all contacts in batch
-    createCampaignContactsBatch(contacts);
+    await createCampaignContactsBatch(contacts);
 
     logger.info(`Campaign ${campaignDbId} created with ${contacts.length} contacts`);
 

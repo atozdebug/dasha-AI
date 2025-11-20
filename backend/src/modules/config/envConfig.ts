@@ -45,6 +45,11 @@ const configSchema = z.object({
     rateLimitWindowMs: z.string().transform(Number).default('60000'),
     rateLimitMaxRequests: z.string().transform(Number).default('100'),
   }),
+
+  // Database
+  database: z.object({
+    url: z.string().min(1, 'DATABASE_URL is required'),
+  }),
 });
 
 // Map environment variables to config schema
@@ -75,6 +80,9 @@ function mapEnvToConfig() {
       corsOrigin: process.env.CORS_ORIGIN,
       rateLimitWindowMs: process.env.RATE_LIMIT_WINDOW_MS,
       rateLimitMaxRequests: process.env.RATE_LIMIT_MAX_REQUESTS,
+    },
+    database: {
+      url: process.env.DATABASE_URL,
     },
   };
 }

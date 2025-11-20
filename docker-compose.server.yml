@@ -1,5 +1,15 @@
 version: '3.8'
 
+# Production docker-compose for server deployment
+# Configured for domain: smartmailer.ai
+# Server IP: 140.238.243.178
+# Uses ports 8082 (backend) and 8083 (frontend) to avoid conflicts with existing services
+#
+# SETUP:
+# 1. Create .env file: cp env.docker.example .env && nano .env
+# 2. Update CORS_ORIGIN, VITE_API_URL, and DATABASE_URL in .env
+# 3. Run: ./deploy-server.sh
+
 services:
   backend:
     build:
@@ -7,7 +17,7 @@ services:
       dockerfile: Dockerfile
     container_name: dasha-voip-backend
     ports:
-      - "8081:3000"  # Changed to 8081 to avoid conflicts
+      - "8082:3000"  # External port 8082 to avoid conflicts
     environment:
       - NODE_ENV=production
       - PORT=3000
@@ -22,9 +32,12 @@ services:
       - CALL_DEFAULT_PRIORITY=${CALL_DEFAULT_PRIORITY:-1}
       - CALL_DEFAULT_DEADLINE_HOURS=${CALL_DEFAULT_DEADLINE_HOURS:-24}
       - LOG_LEVEL=${LOG_LEVEL:-info}
-      - CORS_ORIGIN=${CORS_ORIGIN:-http://localhost:3001}
+      # CORS_ORIGIN: Set to your domain (https://smartmailer.ai or http://smartmailer.ai)
+      - CORS_ORIGIN=${CORS_ORIGIN:-https://smartmailer.ai}
       - RATE_LIMIT_WINDOW_MS=${RATE_LIMIT_WINDOW_MS:-60000}
       - RATE_LIMIT_MAX_REQUESTS=${RATE_LIMIT_MAX_REQUESTS:-100}
+      # Database Configuration (REQUIRED)
+      - DATABASE_URL=${DATABASE_URL}
     volumes:
       - ./backend/data:/app/data
       - ./backend/logs:/app/logs
@@ -40,26 +53,25 @@ services:
 
   frontend:
     build:
-      context: ./frontend
+      context: ./frontend-react
       dockerfile: Dockerfile
       args:
-        # NEXT_PUBLIC_API_URL must be accessible from browser
-        # Use your VM's IP or domain, not Docker service name
-        # Default uses port 8081 to avoid conflicts with existing Nginx
-        - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-http://localhost:8081/api}
+        # VITE_API_URL must be accessible from browser
+        # Use your domain with /api endpoint
+        # Direct API path: https://smartmailer.ai/api
+        # If direct access: https://smartmailer.ai:8082/api or http://smartmailer.ai:8082/api
+        - VITE_API_URL=${VITE_API_URL:-https://smartmailer.ai/api}
     container_name: dasha-voip-frontend
     ports:
-      - "8080:3001"  # Changed to 8080 to avoid conflicts
+      - "8083:3001"  # External port 8083 to avoid conflicts
     environment:
       - NODE_ENV=production
-      # This is for runtime, but Next.js uses build-time value
-      - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-http://localhost:8081/api}
     depends_on:
       backend:
         condition: service_healthy
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3001', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"]
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:3001/"]
       interval: 30s
       timeout: 3s
       retries: 3

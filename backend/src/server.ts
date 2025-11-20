@@ -69,10 +69,10 @@ app.use((err: Error, req: express.Request, res: express.Response, next: express.
 // Start server
 async function startServer() {
   try {
-    // Initialize SQLite database
-    logger.info('Initializing SQLite database...');
-    initializeDatabase();
-    logger.info('SQLite database initialized successfully');
+    // Initialize PostgreSQL database
+    logger.info('Initializing PostgreSQL database...');
+    await initializeDatabase();
+    logger.info('PostgreSQL database initialized successfully');
 
     // Start Express server
     app.listen(PORT, () => {

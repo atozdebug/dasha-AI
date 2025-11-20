@@ -20,10 +20,10 @@ const router = Router();
  * GET /api/campaigns
  * Get all campaigns
  */
-router.get('/campaigns', (req: Request, res: Response) => {
+router.get('/campaigns', async (req: Request, res: Response) => {
   try {
     const limit = parseInt(req.query.limit as string) || 50;
-    const campaigns = getAllCampaigns(limit);
+    const campaigns = await getAllCampaigns(limit);
     res.json({ campaigns });
   } catch (error: any) {
     logger.error('Error getting campaigns:', error);
@@ -35,7 +35,7 @@ router.get('/campaigns', (req: Request, res: Response) => {
  * GET /api/campaigns/:campaignId
  * Get campaign details with contacts and logs
  */
-router.get('/campaigns/:campaignId', (req: Request, res: Response) => {
+router.get('/campaigns/:campaignId', async (req: Request, res: Response) => {
   try {
     const campaignId = parseInt(req.params.campaignId);
     
@@ -43,7 +43,7 @@ router.get('/campaigns/:campaignId', (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Invalid campaign ID' });
     }
 
-    const details = getCampaignDetails(campaignId);
+    const details = await getCampaignDetails(campaignId);
 
     if (!details.campaign) {
       return res.status(404).json({ error: 'Campaign not found' });
@@ -60,7 +60,7 @@ router.get('/campaigns/:campaignId', (req: Request, res: Response) => {
  * GET /api/campaigns/:campaignId/contacts
  * Get contacts for a campaign
  */
-router.get('/campaigns/:campaignId/contacts', (req: Request, res: Response) => {
+router.get('/campaigns/:campaignId/contacts', async (req: Request, res: Response) => {
   try {
     const campaignId = parseInt(req.params.campaignId);
     
@@ -68,7 +68,7 @@ router.get('/campaigns/:campaignId/contacts', (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Invalid campaign ID' });
     }
 
-    const contacts = getCampaignContacts(campaignId);
+    const contacts = await getCampaignContacts(campaignId);
     res.json({ contacts });
   } catch (error: any) {
     logger.error('Error getting contacts:', error);
@@ -80,7 +80,7 @@ router.get('/campaigns/:campaignId/contacts', (req: Request, res: Response) => {
  * GET /api/campaigns/:campaignId/logs
  * Get call logs for a campaign
  */
-router.get('/campaigns/:campaignId/logs', (req: Request, res: Response) => {
+router.get('/campaigns/:campaignId/logs', async (req: Request, res: Response) => {
   try {
     const campaignId = parseInt(req.params.campaignId);
     const limit = parseInt(req.query.limit as string) || 100;
@@ -89,7 +89,7 @@ router.get('/campaigns/:campaignId/logs', (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Invalid campaign ID' });
     }
 
-    const callLogs = getCallLogsForCampaign(campaignId, limit);
+    const callLogs = await getCallLogsForCampaign(campaignId, limit);
     res.json({ callLogs });
   } catch (error: any) {
     logger.error('Error getting call logs:', error);
@@ -101,9 +101,9 @@ router.get('/campaigns/:campaignId/logs', (req: Request, res: Response) => {
  * GET /api/statistics
  * Get call statistics
  */
-router.get('/statistics', (req: Request, res: Response) => {
+router.get('/statistics', async (req: Request, res: Response) => {
   try {
-    const stats = getCallStatistics();
+    const stats = await getCallStatistics();
     res.json(stats);
   } catch (error: any) {
     logger.error('Error getting statistics:', error);
@@ -112,4 +112,3 @@ router.get('/statistics', (req: Request, res: Response) => {
 });
 
 export default router;
-

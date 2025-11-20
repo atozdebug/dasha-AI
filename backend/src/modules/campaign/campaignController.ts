@@ -154,7 +154,7 @@ export const deleteCampaignRoute = async (req: Request, res: Response) => {
       });
     }
 
-    deleteCampaign(campaignId);
+    await deleteCampaign(campaignId);
     res.status(200).json({
       success: true,
       message: 'Campaign deleted successfully',

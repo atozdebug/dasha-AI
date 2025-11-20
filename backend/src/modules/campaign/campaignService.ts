@@ -140,7 +140,7 @@ export async function startBulkCampaign(
       total_contacts: validRows.length + invalidRows.length,
       completed_calls: 0,
     };
-    const campaignDbId = createCampaign(campaignRecord);
+    const campaignDbId = await createCampaign(campaignRecord);
 
     // Create campaign contacts in database
     const contacts: CampaignContactRecord[] = validRows.map((row) => ({
@@ -167,10 +167,10 @@ export async function startBulkCampaign(
     });
 
     // Save all contacts in batch
-    createCampaignContactsBatch(contacts);
+    await createCampaignContactsBatch(contacts);
 
     // Fetch saved contacts with actual IDs from database
-    const savedContacts = getCampaignContacts(campaignDbId);
+    const savedContacts = await getCampaignContacts(campaignDbId);
 
     // Process batch calls
     logger.info(`Processing ${validRows.length} valid calls`);
@@ -187,7 +187,8 @@ export async function startBulkCampaign(
       phoneToContactMap.set(contact.phone, contact);
     });
 
-    results.forEach((result: CallResult) => {
+    // Process results and update contacts
+    for (const result of results) {
       // Find contact by phone number
       const contact = phoneToContactMap.get(result.endpoint);
 
@@ -202,24 +203,24 @@ export async function startBulkCampaign(
         mappedCallLogs.push(callLog);
 
         // Update contact status
-        updateCampaignContact(contact.id!, {
+        await updateCampaignContact(contact.id!, {
           call_status: result.success ? 'completed' : 'failed',
           retry_count: result.attempt || 1,
           last_attempt_at: new Date().toISOString(),
         });
       }
-    });
+    }
 
     // Save all call logs in batch
     if (mappedCallLogs.length > 0) {
-      createCallLogsBatch(mappedCallLogs);
+      await createCallLogsBatch(mappedCallLogs);
     }
 
     // Combine with invalid rows in failed count
     const totalFailed = summary.failed + invalidRows.length;
 
     // Update campaign in database
-    updateCampaign(campaignDbId, {
+    await updateCampaign(campaignDbId, {
       status: summary.successful > 0 ? 'completed' : 'failed',
       completed_calls: summary.successful,
     });
