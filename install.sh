@@ -164,6 +164,94 @@ else
     echo -e "${RED}Warning: PostgreSQL failed to start. Check logs: journalctl -u postgresql${NC}"
 fi
 
+# Install nginx (reverse proxy)
+echo -e "${YELLOW}Installing nginx...${NC}"
+if ! command -v nginx &> /dev/null; then
+    apt-get install -y -qq nginx
+    echo -e "${GREEN}nginx installed${NC}"
+else
+    echo -e "${GREEN}nginx already installed${NC}"
+fi
+
+# Configure nginx for the application
+echo -e "${YELLOW}Configuring nginx...${NC}"
+NGINX_CONF="/etc/nginx/sites-available/dasha-voip"
+cat > "$NGINX_CONF" <<EOF
+# Dasha VOIP Application - Nginx Configuration
+# This configuration proxies requests to the backend and frontend
+
+upstream backend {
+    server localhost:$BACKEND_PORT;
+}
+
+upstream frontend {
+    server localhost:$FRONTEND_PORT;
+}
+
+server {
+    listen 80;
+    server_name _;  # Change this to your domain name
+
+    # Increase body size limit for file uploads
+    client_max_body_size 10M;
+
+    # Frontend (React/Vite)
+    location / {
+        proxy_pass http://frontend;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade \$http_upgrade;
+        proxy_set_header Connection 'upgrade';
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_cache_bypass \$http_upgrade;
+    }
+
+    # Backend API
+    location /api {
+        proxy_pass http://backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        
+        # CORS headers (if needed)
+        add_header Access-Control-Allow-Origin * always;
+        add_header Access-Control-Allow-Methods "GET, POST, PUT, DELETE, OPTIONS" always;
+        add_header Access-Control-Allow-Headers "Authorization, Content-Type" always;
+        
+        if (\$request_method = OPTIONS) {
+            return 204;
+        }
+    }
+
+    # Health check endpoint
+    location /health {
+        access_log off;
+        return 200 "healthy\n";
+        add_header Content-Type text/plain;
+    }
+}
+EOF
+
+# Enable the site
+if [ -f /etc/nginx/sites-enabled/default ]; then
+    rm /etc/nginx/sites-enabled/default
+fi
+ln -sf "$NGINX_CONF" /etc/nginx/sites-enabled/dasha-voip
+
+# Test nginx configuration
+if nginx -t 2>/dev/null; then
+    echo -e "${GREEN}nginx configuration is valid${NC}"
+    systemctl restart nginx
+    systemctl enable nginx
+    echo -e "${GREEN}nginx configured and started${NC}"
+else
+    echo -e "${YELLOW}Warning: nginx configuration test failed. Please check manually.${NC}"
+fi
+
 # Install Node.js 18.x LTS
 echo -e "${YELLOW}Installing Node.js ${NODE_VERSION}.x LTS...${NC}"
 if ! command -v node &> /dev/null || [ "$(node -v | cut -d'v' -f2 | cut -d'.' -f1)" != "$NODE_VERSION" ]; then
@@ -178,6 +266,15 @@ NODE_VER=$(node -v)
 NPM_VER=$(npm -v)
 echo -e "${GREEN}Node.js ${NODE_VER} installed${NC}"
 echo -e "${GREEN}npm ${NPM_VER} installed${NC}"
+
+# Install nginx (reverse proxy)
+echo -e "${YELLOW}Installing nginx...${NC}"
+if ! command -v nginx &> /dev/null; then
+    apt-get install -y -qq nginx
+    echo -e "${GREEN}nginx installed${NC}"
+else
+    echo -e "${GREEN}nginx already installed${NC}"
+fi
 
 # Install PM2 globally (process manager)
 echo -e "${YELLOW}Installing PM2 process manager...${NC}"
@@ -498,10 +595,16 @@ echo "   ${GREEN}sudo dasha-voip restart${NC}"
 echo ""
 echo -e "${YELLOW}MEMORY USAGE SUMMARY (512MB server):${NC}"
 echo "  - System: ~50-80MB"
+echo "  - nginx: ~10-20MB (lightweight)"
 echo "  - PostgreSQL: ~64-96MB (optimized)"
 echo "  - Backend: ~200MB (limited)"
 echo "  - Frontend: ~150MB (limited)"
-echo "  - Total: ~464-526MB (within limits)"
+echo "  - Total: ~474-546MB (within limits)"
+echo ""
+echo -e "${YELLOW}nginx Configuration:${NC}"
+echo "  - Config file: ${GREEN}/etc/nginx/sites-available/dasha-voip${NC}"
+echo "  - Access via: ${GREEN}http://your-server-ip${NC} (port 80)"
+echo "  - Update server_name in nginx config if using a domain"
 echo ""
 echo -e "${YELLOW}Management Commands:${NC}"
 echo "  ${GREEN}dasha-voip start${NC}    - Start services"

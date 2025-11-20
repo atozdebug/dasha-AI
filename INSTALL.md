@@ -85,20 +85,22 @@ This guide explains how to install the Dasha VOIP application on a server with l
 1. ✅ Updates system packages
 2. ✅ Installs PostgreSQL and configures for minimal memory usage
 3. ✅ Creates PostgreSQL database and user
-4. ✅ Installs Node.js 18.x LTS
-5. ✅ Installs PM2 process manager
-6. ✅ Creates `dasha-voip` system user
-7. ✅ Copies application files to `/opt/dasha-voip`
-8. ✅ Installs dependencies for backend and frontend
-9. ✅ Builds production versions
-10. ✅ Creates environment configuration files
-11. ✅ Sets up PM2 for process management
-12. ✅ Configures auto-start on boot
-13. ✅ Optimizes memory settings for 512MB RAM
+4. ✅ Installs and configures nginx (reverse proxy)
+5. ✅ Installs Node.js 18.x LTS
+6. ✅ Installs PM2 process manager
+7. ✅ Creates `dasha-voip` system user
+8. ✅ Copies application files to `/opt/dasha-voip`
+9. ✅ Installs dependencies for backend and frontend
+10. ✅ Builds production versions
+11. ✅ Creates environment configuration files
+12. ✅ Sets up PM2 for process management
+13. ✅ Configures auto-start on boot
+14. ✅ Optimizes memory settings for 512MB RAM
 
 ## Memory Optimization
 
 The installation script configures:
+- **nginx**: ~10-20MB (lightweight reverse proxy)
 - **PostgreSQL**: ~64-96MB (heavily optimized)
   - `shared_buffers = 32MB` (default: 128MB)
   - `max_connections = 20` (default: 100)
@@ -108,7 +110,7 @@ The installation script configures:
 - **Frontend**: Max 150MB memory, auto-restart if exceeded
 - **Node.js heap size** limited to prevent OOM
 
-**Total Memory Usage**: ~464-526MB out of 512MB (comfortable margin)
+**Total Memory Usage**: ~474-546MB out of 512MB (comfortable margin)
 
 ## Management Commands
 
@@ -154,11 +156,20 @@ sudo systemctl restart dasha-voip
 
 ## Ports
 
+- **nginx**: Port 80 (HTTP) - Main entry point for the application
 - **PostgreSQL**: Port 5432 (default, localhost only)
-- **Backend**: Port 3000 (configurable via `PORT` in `.env`)
-- **Frontend**: Port 3001 (configurable in `vite.config.ts`)
+- **Backend**: Port 3000 (configurable via `PORT` in `.env`, proxied through nginx)
+- **Frontend**: Port 3001 (configurable in `vite.config.ts`, proxied through nginx)
 
-Make sure these ports are open in your firewall:
+**Note**: The installation script configures nginx as a reverse proxy. Access the application via port 80 (HTTP). The backend and frontend ports (3000, 3001) are only accessible locally.
+
+Make sure port 80 is open in your firewall:
+```bash
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp  # For HTTPS if you set up SSL
+```
+
+If you need direct access to backend/frontend (not recommended in production):
 ```bash
 sudo ufw allow 3000/tcp
 sudo ufw allow 3001/tcp
@@ -169,9 +180,58 @@ sudo ufw allow 3001/tcp
 If using UFW:
 ```bash
 sudo ufw allow 22/tcp      # SSH
-sudo ufw allow 3000/tcp    # Backend API
-sudo ufw allow 3001/tcp    # Frontend
+sudo ufw allow 80/tcp      # HTTP (nginx)
+sudo ufw allow 443/tcp     # HTTPS (if using SSL)
 sudo ufw enable
+```
+
+**Note**: With nginx as reverse proxy, you only need ports 80 (and 443 for HTTPS). The backend (3000) and frontend (3001) ports are only accessible locally.
+
+## Nginx Management
+
+### Check nginx status:
+```bash
+sudo systemctl status nginx
+```
+
+### View nginx configuration:
+```bash
+sudo nano /etc/nginx/sites-available/dasha-voip
+```
+
+### Test nginx configuration:
+```bash
+sudo nginx -t
+```
+
+### Reload nginx (after config changes):
+```bash
+sudo systemctl reload nginx
+# or
+sudo nginx -s reload
+```
+
+### Restart nginx:
+```bash
+sudo systemctl restart nginx
+```
+
+### View nginx logs:
+```bash
+# Access logs
+sudo tail -f /var/log/nginx/access.log
+
+# Error logs
+sudo tail -f /var/log/nginx/error.log
+```
+
+### Update domain name in nginx config:
+```bash
+sudo nano /etc/nginx/sites-available/dasha-voip
+# Change: server_name _;
+# To: server_name your-domain.com;
+sudo nginx -t
+sudo systemctl reload nginx
 ```
 
 ## PostgreSQL Management
@@ -247,6 +307,29 @@ sudo -u dasha-voip pm2 monit
 
 # Check PostgreSQL memory
 ps aux | grep postgres
+
+# Check nginx memory
+ps aux | grep nginx
+```
+
+### Nginx issues:
+```bash
+# Check nginx status
+sudo systemctl status nginx
+
+# Test configuration
+sudo nginx -t
+
+# View error logs
+sudo tail -f /var/log/nginx/error.log
+
+# Check if nginx is listening on port 80
+sudo netstat -tlnp | grep :80
+# or
+sudo ss -tlnp | grep :80
+
+# Reload nginx after config changes
+sudo nginx -t && sudo systemctl reload nginx
 ```
 
 ### PostgreSQL connection issues:
