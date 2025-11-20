@@ -114,6 +114,7 @@ export async function startCampaign(campaignId: number): Promise<StartCampaignRe
         const callLog: CampaignCallLogRecord = {
           campaign_id: campaignId,
           contact_id: contact.id!,
+          call_id: result.callId || null,
           status: result.success ? 'initiated' : 'failed',
           duration_seconds: 0,
           error_message: result.error || null,

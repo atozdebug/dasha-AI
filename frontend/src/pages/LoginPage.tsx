@@ -1,6 +1,6 @@
 /**
  * Login Page
- * Simple login and registration form
+ * Simple login form (username and password only)
  */
 
 import { useState } from 'react';
@@ -11,12 +11,10 @@ import { useAuth } from '../context/AuthContext';
 export default function LoginPage() {
   const navigate = useNavigate();
   const { login } = useAuth();
-  const [isLogin, setIsLogin] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     username: '',
-    email: '',
     password: '',
   });
 
@@ -26,33 +24,12 @@ export default function LoginPage() {
     setError(null);
 
     try {
-      if (isLogin) {
-        // Login
-        const data = await api.login(formData.username, formData.password);
-        if (data.success) {
-          login(data.token, data.user);
-          navigate('/campaigns');
-        } else {
-          setError(data.error || 'Login failed');
-        }
+      const data = await api.login(formData.username, formData.password);
+      if (data.success) {
+        login(data.token, data.user);
+        navigate('/campaigns');
       } else {
-        // Register
-        if (!formData.email) {
-          setError('Email is required for registration');
-          setLoading(false);
-          return;
-        }
-        const data = await api.register(
-          formData.username,
-          formData.email,
-          formData.password
-        );
-        if (data.success) {
-          login(data.token, data.user);
-          navigate('/campaigns');
-        } else {
-          setError(data.error || 'Registration failed');
-        }
+        setError(data.error || 'Login failed');
       }
     } catch (err: any) {
       setError(err.message || 'An error occurred');
@@ -66,7 +43,7 @@ export default function LoginPage() {
       <div className="max-w-md w-full space-y-8">
         <div>
           <h2 className="mt-6 text-center text-3xl font-extrabold text-gray-900">
-            {isLogin ? 'Sign in to your account' : 'Create a new account'}
+            Sign in to your account
           </h2>
         </div>
         <form className="mt-8 space-y-6" onSubmit={handleSubmit}>
@@ -80,6 +57,7 @@ export default function LoginPage() {
                 name="username"
                 type="text"
                 required
+                autoComplete="username"
                 className="appearance-none rounded-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-t-md focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 focus:z-10 sm:text-sm"
                 placeholder="Username"
                 value={formData.username}
@@ -88,25 +66,6 @@ export default function LoginPage() {
                 }
               />
             </div>
-            {!isLogin && (
-              <div>
-                <label htmlFor="email" className="sr-only">
-                  Email
-                </label>
-                <input
-                  id="email"
-                  name="email"
-                  type="email"
-                  required
-                  className="appearance-none rounded-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 focus:z-10 sm:text-sm"
-                  placeholder="Email address"
-                  value={formData.email}
-                  onChange={(e) =>
-                    setFormData({ ...formData, email: e.target.value })
-                  }
-                />
-              </div>
-            )}
             <div>
               <label htmlFor="password" className="sr-only">
                 Password
@@ -116,6 +75,7 @@ export default function LoginPage() {
                 name="password"
                 type="password"
                 required
+                autoComplete="current-password"
                 className="appearance-none rounded-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-b-md focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 focus:z-10 sm:text-sm"
                 placeholder="Password"
                 value={formData.password}
@@ -138,27 +98,7 @@ export default function LoginPage() {
               disabled={loading}
               className="group relative w-full flex justify-center py-2 px-4 border border-transparent text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 disabled:bg-gray-400 disabled:cursor-not-allowed"
             >
-              {loading
-                ? 'Please wait...'
-                : isLogin
-                ? 'Sign in'
-                : 'Register'}
-            </button>
-          </div>
-
-          <div className="text-center">
-            <button
-              type="button"
-              onClick={() => {
-                setIsLogin(!isLogin);
-                setError(null);
-                setFormData({ username: '', email: '', password: '' });
-              }}
-              className="text-sm text-indigo-600 hover:text-indigo-500"
-            >
-              {isLogin
-                ? "Don't have an account? Register"
-                : 'Already have an account? Sign in'}
+              {loading ? 'Please wait...' : 'Sign in'}
             </button>
           </div>
         </form>

@@ -30,10 +30,13 @@ export interface CampaignCallLogRecord {
   id?: number;
   campaign_id: number;
   contact_id: number;
+  call_id?: string | null;
   status: 'initiated' | 'connected' | 'failed';
   timestamp?: string;
   duration_seconds: number;
   error_message?: string | null;
+  inspector_url?: string | null;
+  recording_url?: string | null;
 }
 
 /**
@@ -257,15 +260,18 @@ export async function getCampaignContacts(campaignId: number): Promise<CampaignC
 export async function createCallLog(callLog: CampaignCallLogRecord): Promise<number> {
   const db = getDatabase();
   const result = await db.query(
-    `INSERT INTO campaign_call_logs (campaign_id, contact_id, status, duration_seconds, error_message)
-     VALUES ($1, $2, $3, $4, $5)
+    `INSERT INTO campaign_call_logs (campaign_id, contact_id, call_id, status, duration_seconds, error_message, inspector_url, recording_url)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      RETURNING id`,
     [
       callLog.campaign_id,
       callLog.contact_id,
+      callLog.call_id || null,
       callLog.status,
       callLog.duration_seconds,
       callLog.error_message || null,
+      callLog.inspector_url || null,
+      callLog.recording_url || null,
     ]
   );
 
@@ -284,14 +290,17 @@ export async function createCallLogsBatch(callLogs: CampaignCallLogRecord[]): Pr
 
     for (const log of callLogs) {
       await client.query(
-        `INSERT INTO campaign_call_logs (campaign_id, contact_id, status, duration_seconds, error_message, timestamp)
-         VALUES ($1, $2, $3, $4, $5, $6)`,
+        `INSERT INTO campaign_call_logs (campaign_id, contact_id, call_id, status, duration_seconds, error_message, inspector_url, recording_url, timestamp)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
         [
           log.campaign_id,
           log.contact_id,
+          log.call_id || null,
           log.status,
           log.duration_seconds,
           log.error_message || null,
+          log.inspector_url || null,
+          log.recording_url || null,
           log.timestamp || new Date().toISOString(),
         ]
       );
@@ -394,6 +403,119 @@ export async function getCampaignDetails(campaignId: number): Promise<{
     contacts,
     callLogs,
   };
+}
+
+/**
+ * Get call log by call_id (from Dasha)
+ */
+export async function getCallLogByCallId(callId: string): Promise<CampaignCallLogRecord | null> {
+  const db = getDatabase();
+  const result = await db.query(
+    `SELECT * FROM campaign_call_logs WHERE call_id = $1 ORDER BY timestamp DESC LIMIT 1`,
+    [callId]
+  );
+
+  return result.rows[0] as CampaignCallLogRecord | null || null;
+}
+
+/**
+ * Update call log status
+ */
+export async function updateCallLog(
+  callLogId: number,
+  updates: {
+    status?: CampaignCallLogRecord['status'];
+    duration_seconds?: number;
+    error_message?: string | null;
+    inspector_url?: string | null;
+    recording_url?: string | null;
+  }
+): Promise<void> {
+  const db = getDatabase();
+  const fields: string[] = [];
+  const values: any[] = [];
+  let paramIndex = 1;
+
+  if (updates.status !== undefined) {
+    fields.push(`status = $${paramIndex++}`);
+    values.push(updates.status);
+  }
+  if (updates.duration_seconds !== undefined) {
+    fields.push(`duration_seconds = $${paramIndex++}`);
+    values.push(updates.duration_seconds);
+  }
+  if (updates.error_message !== undefined) {
+    fields.push(`error_message = $${paramIndex++}`);
+    values.push(updates.error_message);
+  }
+  if (updates.inspector_url !== undefined) {
+    fields.push(`inspector_url = $${paramIndex++}`);
+    values.push(updates.inspector_url);
+  }
+  if (updates.recording_url !== undefined) {
+    fields.push(`recording_url = $${paramIndex++}`);
+    values.push(updates.recording_url);
+  }
+
+  if (fields.length > 0) {
+    values.push(callLogId);
+    await db.query(
+      `UPDATE campaign_call_logs
+       SET ${fields.join(', ')}
+       WHERE id = $${paramIndex}`,
+      values
+    );
+  }
+}
+
+/**
+ * Update call log by call_id
+ */
+export async function updateCallLogByCallId(
+  callId: string,
+  updates: {
+    status?: CampaignCallLogRecord['status'];
+    duration_seconds?: number;
+    error_message?: string | null;
+    inspector_url?: string | null;
+    recording_url?: string | null;
+  }
+): Promise<void> {
+  const db = getDatabase();
+  const fields: string[] = [];
+  const values: any[] = [];
+  let paramIndex = 1;
+
+  if (updates.status !== undefined) {
+    fields.push(`status = $${paramIndex++}`);
+    values.push(updates.status);
+  }
+  if (updates.duration_seconds !== undefined) {
+    fields.push(`duration_seconds = $${paramIndex++}`);
+    values.push(updates.duration_seconds);
+  }
+  if (updates.error_message !== undefined) {
+    fields.push(`error_message = $${paramIndex++}`);
+    values.push(updates.error_message);
+  }
+  if (updates.inspector_url !== undefined) {
+    fields.push(`inspector_url = $${paramIndex++}`);
+    values.push(updates.inspector_url);
+  }
+  if (updates.recording_url !== undefined) {
+    fields.push(`recording_url = $${paramIndex++}`);
+    values.push(updates.recording_url);
+  }
+
+  if (fields.length > 0) {
+    values.push(callId);
+    await db.query(
+      `UPDATE campaign_call_logs
+       SET ${fields.join(', ')}
+       WHERE call_id = $${paramIndex}`,
+      values
+    );
+  }
 }
 
 /**

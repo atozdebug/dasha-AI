@@ -36,6 +36,8 @@ interface CallLog {
   timestamp: string;
   duration_seconds: number;
   error_message?: string;
+  inspector_url?: string | null;
+  recording_url?: string | null;
 }
 
 export default function CampaignDetailsPage() {
@@ -299,6 +301,9 @@ export default function CampaignDetailsPage() {
                         <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                           Error
                         </th>
+                        <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                          Actions
+                        </th>
                       </tr>
                     </thead>
                     <tbody className="bg-white divide-y divide-gray-200">
@@ -317,6 +322,38 @@ export default function CampaignDetailsPage() {
                           </td>
                           <td className="px-6 py-4 text-sm text-gray-500">
                             {log.error_message || '-'}
+                          </td>
+                          <td className="px-6 py-4 text-sm font-medium">
+                            <div className="flex items-center space-x-3">
+                              {log.inspector_url && (
+                                <a
+                                  href={log.inspector_url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center px-3 py-1 text-xs font-medium text-indigo-700 bg-indigo-100 border border-indigo-200 rounded-md hover:bg-indigo-200 whitespace-nowrap"
+                                >
+                                  <svg className="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                                  </svg>
+                                  Inspector
+                                </a>
+                              )}
+                              {log.recording_url && (
+                                <div className="flex items-center space-x-2">
+                                  <audio
+                                    controls
+                                    className="h-8 max-w-[200px]"
+                                    src={log.recording_url}
+                                  >
+                                    Your browser does not support the audio element.
+                                  </audio>
+                                </div>
+                              )}
+                              {!log.inspector_url && !log.recording_url && (
+                                <span className="text-xs text-gray-400">-</span>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))}

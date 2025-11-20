@@ -103,13 +103,48 @@ async function createTables(): Promise<void> {
         id SERIAL PRIMARY KEY,
         campaign_id INTEGER NOT NULL,
         contact_id INTEGER NOT NULL,
+        call_id TEXT,
         status TEXT CHECK(status IN ('initiated','connected','failed')) NOT NULL,
         timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         duration_seconds INTEGER DEFAULT 0,
         error_message TEXT,
+        inspector_url TEXT,
+        recording_url TEXT,
         FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE,
         FOREIGN KEY (contact_id) REFERENCES campaign_contacts(id) ON DELETE CASCADE
       )
+    `);
+
+    // Add call_id column if it doesn't exist (migration for existing tables)
+    await client.query(`
+      DO $$ 
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns 
+          WHERE table_name = 'campaign_call_logs' AND column_name = 'call_id'
+        ) THEN
+          ALTER TABLE campaign_call_logs ADD COLUMN call_id TEXT;
+        END IF;
+      END $$;
+    `);
+
+    // Add inspector_url and recording_url columns if they don't exist
+    await client.query(`
+      DO $$ 
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns 
+          WHERE table_name = 'campaign_call_logs' AND column_name = 'inspector_url'
+        ) THEN
+          ALTER TABLE campaign_call_logs ADD COLUMN inspector_url TEXT;
+        END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns 
+          WHERE table_name = 'campaign_call_logs' AND column_name = 'recording_url'
+        ) THEN
+          ALTER TABLE campaign_call_logs ADD COLUMN recording_url TEXT;
+        END IF;
+      END $$;
     `);
 
     // Create indexes for better query performance
@@ -123,6 +158,7 @@ async function createTables(): Promise<void> {
       CREATE INDEX IF NOT EXISTS idx_campaign_contacts_call_status ON campaign_contacts(call_status);
       CREATE INDEX IF NOT EXISTS idx_campaign_call_logs_campaign_id ON campaign_call_logs(campaign_id);
       CREATE INDEX IF NOT EXISTS idx_campaign_call_logs_contact_id ON campaign_call_logs(contact_id);
+      CREATE INDEX IF NOT EXISTS idx_campaign_call_logs_call_id ON campaign_call_logs(call_id);
       CREATE INDEX IF NOT EXISTS idx_campaign_call_logs_timestamp ON campaign_call_logs(timestamp);
     `);
 

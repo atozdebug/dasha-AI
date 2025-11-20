@@ -19,7 +19,31 @@ dasha-voip/
 └── README.md         # This file
 ```
 
-## Quick Start
+## Server Installation (512MB RAM / 10GB Storage)
+
+For production deployment on a server with limited resources:
+
+1. **Run the installation script:**
+   ```bash
+   sudo bash install.sh
+   ```
+
+2. **Configure environment variables:**
+   ```bash
+   sudo nano /opt/dasha-voip/backend/.env
+   sudo nano /opt/dasha-voip/frontend/.env
+   ```
+
+3. **Rebuild and restart:**
+   ```bash
+   cd /opt/dasha-voip/frontend
+   sudo -u dasha-voip npm run build
+   sudo dasha-voip restart
+   ```
+
+See [INSTALL.md](./INSTALL.md) for detailed installation instructions.
+
+## Quick Start (Development)
 
 ### Prerequisites
 
@@ -66,9 +90,21 @@ cd frontend
 npm run dev
 ```
 
-4. **Access the UI:**
+4. **Create a user account:**
 
-Open http://localhost:3001 in your browser
+```bash
+cd backend
+node scripts/create-user.js <username> <password> [email]
+```
+
+Example:
+```bash
+node scripts/create-user.js admin mypassword123
+```
+
+5. **Access the UI:**
+
+Open http://localhost:3001 in your browser and login with your credentials
 
 ## Usage
 

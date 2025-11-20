@@ -23,7 +23,7 @@ const corsOptions = {
       ? process.env.CORS_ORIGIN.split(',').map(o => o.trim())
       : ['http://localhost:3001', 'http://localhost:8080'];
     
-    // Allow requests with no origin (like mobile apps, Postman, etc.)
+    // Allow requests with no origin (like mobile apps, Postman, webhooks, etc.)
     if (!origin) {
       return callback(null, true);
     }
@@ -45,12 +45,28 @@ app.use(cors(corsOptions));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
+// Allow webhook endpoint to bypass CORS restrictions
+app.use('/api/webhook', (req, res, next) => {
+  res.header('Access-Control-Allow-Origin', '*');
+  res.header('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.header('Access-Control-Allow-Headers', 'Content-Type');
+  if (req.method === 'OPTIONS') {
+    return res.sendStatus(200);
+  }
+  next();
+});
+
 // Health check endpoint
 app.get('/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
-// API routes
+// Webhook routes (register FIRST, before other API routes, no authentication required)
+// This ensures webhooks from Dasha are not blocked by authentication middleware
+import webhookRoutes from './routes/webhookRoutes';
+app.use('/api/webhook', webhookRoutes);
+
+// API routes (with authentication)
 import authRoutes from './routes/authRoutes';
 import campaignRoutes from './routes/campaignRoutes';
 import agentRoutes from './routes/agentRoutes';
