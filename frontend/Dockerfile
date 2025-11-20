@@ -1,64 +1,51 @@
-# Frontend Dockerfile
-FROM node:18-alpine AS deps
+# Multi-stage build for React app
+FROM node:18-alpine AS builder
 
 WORKDIR /app
 
 # Copy package files
 COPY package*.json ./
-COPY tsconfig.json ./
+COPY tsconfig*.json ./
+COPY vite.config.ts ./
+COPY tailwind.config.js ./
+COPY postcss.config.js ./
+COPY index.html ./
 
 # Install dependencies
 RUN npm ci
 
-# Builder stage
-FROM node:18-alpine AS builder
+# Copy source code
+COPY src ./src
+COPY public ./public
 
-WORKDIR /app
+# Set build-time environment variable (passed from docker-compose)
+ARG VITE_API_URL=https://smartmailer.ai/api
+ENV VITE_API_URL=$VITE_API_URL
 
-# Copy dependencies from deps stage
-COPY --from=deps /app/node_modules ./node_modules
-
-# Copy source code and config files
-COPY . .
-
-# Set build-time environment variable (can be overridden)
-ARG NEXT_PUBLIC_API_URL=http://localhost:3000/api
-ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
-
-# Build Next.js application
+# Build the app
 RUN npm run build
 
-# Production stage
-FROM node:18-alpine AS runner
+# Production stage - serve with nginx
+FROM nginx:alpine
 
-WORKDIR /app
+# Install wget for healthcheck
+RUN apk add --no-cache wget
 
-ENV NODE_ENV=production
-ENV NEXT_TELEMETRY_DISABLED=1
+# Copy built files to nginx
+COPY --from=builder /app/dist /usr/share/nginx/html
 
-# Create non-root user
-RUN addgroup --system --gid 1001 nodejs
-RUN adduser --system --uid 1001 nextjs
+# Copy nginx config for SPA routing
+RUN echo 'server { \
+    listen 3001; \
+    server_name _; \
+    root /usr/share/nginx/html; \
+    index index.html; \
+    location / { \
+        try_files $uri $uri/ /index.html; \
+    } \
+}' > /etc/nginx/conf.d/default.conf
 
-# Copy necessary files from builder
-COPY --from=builder /app/public ./public
-
-# Copy standalone output
-COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
-COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
-
-USER nextjs
-
-# Expose port
 EXPOSE 3001
 
-ENV PORT=3001
-ENV HOSTNAME="0.0.0.0"
-
-# Health check
-HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD node -e "require('http').get('http://localhost:3001', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"
-
-# Start the application
-CMD ["node", "server.js"]
+CMD ["nginx", "-g", "daemon off;"]
 
