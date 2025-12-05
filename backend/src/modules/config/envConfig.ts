@@ -7,7 +7,8 @@ import dotenv from 'dotenv';
 import { z } from 'zod';
 
 // Load .env file
-dotenv.config();
+// Try to load from backend directory first, then fallback to default
+dotenv.config({ path: process.env.ENV_FILE_PATH || '.env' });
 
 const configSchema = z.object({
   // Server

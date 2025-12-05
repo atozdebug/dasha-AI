@@ -13,20 +13,49 @@
 
 const bcrypt = require('bcryptjs');
 const { Pool } = require('pg');
-require('dotenv').config();
+const path = require('path');
+const fs = require('fs');
+
+// Load .env file from backend directory
+const envPath = path.join(__dirname, '..', '.env');
+if (fs.existsSync(envPath)) {
+  require('dotenv').config({ path: envPath });
+} else {
+  // Fallback to default location
+  require('dotenv').config();
+}
 
 const DATABASE_URL = process.env.DATABASE_URL;
 
 if (!DATABASE_URL) {
   console.error('Error: DATABASE_URL environment variable is not set');
   console.error('Please set DATABASE_URL in your .env file');
+  console.error(`Looking for .env at: ${envPath}`);
   process.exit(1);
 }
 
+// Ensure DATABASE_URL uses localhost (TCP/IP) instead of socket
+let dbUrl = DATABASE_URL;
+if (dbUrl.includes('@localhost') || dbUrl.includes('@127.0.0.1')) {
+  // Already using TCP/IP, good
+} else if (dbUrl.includes('@/')) {
+  // Socket connection, convert to localhost
+  dbUrl = dbUrl.replace('@/', '@localhost:5432/');
+}
+
 async function createUser(username, password, email = null) {
+  // Ensure DATABASE_URL uses localhost (TCP/IP) instead of socket
+  let dbUrl = DATABASE_URL;
+  if (dbUrl.includes('@localhost') || dbUrl.includes('@127.0.0.1')) {
+    // Already using TCP/IP, good
+  } else if (dbUrl.includes('@/')) {
+    // Socket connection, convert to localhost
+    dbUrl = dbUrl.replace('@/', '@localhost:5432/');
+  }
+  
   const pool = new Pool({
-    connectionString: DATABASE_URL,
-    ssl: DATABASE_URL.includes('sslmode=require') ? {
+    connectionString: dbUrl,
+    ssl: dbUrl.includes('sslmode=require') ? {
       rejectUnauthorized: false,
     } : false,
   });
@@ -83,6 +112,14 @@ async function createUser(username, password, email = null) {
 
   } catch (error) {
     console.error('Error creating user:', error.message);
+    if (error.message.includes('password authentication failed')) {
+      console.error('');
+      console.error('Password authentication failed. Possible issues:');
+      console.error('1. Check if DATABASE_URL password in .env is correct');
+      console.error('2. Verify password: sudo cat /tmp/dasha_voip_db_password.txt');
+      console.error('3. Test connection: PGPASSWORD=your_password psql -U dasha_voip -d dasha_voip -h localhost');
+      console.error('');
+    }
     process.exit(1);
   } finally {
     await pool.end();

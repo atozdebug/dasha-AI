@@ -11,7 +11,8 @@ import { initializeDatabase } from './database/db';
 import apiRoutes from './routes/apiRoutes';
 
 // Load environment variables
-dotenv.config();
+// Load from backend directory (where .env file is located)
+dotenv.config({ path: process.env.ENV_FILE_PATH || '.env' });
 
 const app = express();
 const PORT = process.env.PORT || 3000;
