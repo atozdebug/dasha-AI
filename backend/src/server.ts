@@ -91,7 +91,7 @@ async function startServer() {
     // Initialize PostgreSQL database
     logger.info('Initializing PostgreSQL database...');
     await initializeDatabase();
-    logger.info('PostgreSQL database initialized successfully');
+    // logger.info('PostgreSQL database initialized successfully');
 
     // Start Express server
     app.listen(PORT, () => {
