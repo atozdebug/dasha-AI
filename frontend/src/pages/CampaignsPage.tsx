@@ -99,10 +99,13 @@ export default function CampaignsPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-7xl mx-auto">
-          <div className="bg-white shadow rounded-lg p-6">
-            <p className="text-gray-600">Loading campaigns...</p>
+      <div className="min-h-screen bg-gray-50 py-6 px-4 sm:px-6 lg:px-12">
+        <div className="max-w-[95%] mx-auto">
+          <div className="bg-white shadow-lg rounded-lg p-8">
+            <div className="flex items-center justify-center space-x-3">
+              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-600"></div>
+              <p className="text-gray-600 text-lg">Loading campaigns...</p>
+            </div>
           </div>
         </div>
       </div>
@@ -110,127 +113,134 @@ export default function CampaignsPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-7xl mx-auto">
-        <div className="bg-white shadow rounded-lg p-6">
-          <div className="flex items-center justify-between mb-6">
-            <div>
-              <h1 className="text-3xl font-bold text-gray-900 mb-2">
-                Campaigns
-              </h1>
-              <p className="text-gray-600">
-                Manage your calling campaigns
-                {user && <span className="ml-2 text-sm">({user.username})</span>}
-              </p>
-            </div>
-            <div className="flex space-x-3">
-              <button
-                onClick={() => navigate('/create-campaign')}
-                className="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700"
-              >
-                <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-                </svg>
-                Create Campaign
-              </button>
-              <button
-                onClick={handleLogout}
-                className="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
-              >
-                Logout
-              </button>
+    <div className="min-h-screen bg-gray-50 py-6 px-4 sm:px-6 lg:px-12">
+      <div className="max-w-[95%] mx-auto">
+        <div className="bg-white shadow-lg rounded-lg overflow-hidden">
+          <div className="px-10 py-8 border-b border-gray-200">
+            <div className="flex items-center justify-between">
+              <div>
+                <h1 className="text-3xl font-bold text-gray-900 mb-3">
+                  Campaigns
+                </h1>
+                <p className="text-gray-600">
+                  Manage your calling campaigns
+                  {user && <span className="ml-2 text-sm">({user.username})</span>}
+                </p>
+              </div>
+              <div className="flex space-x-3">
+                <button
+                  onClick={() => navigate('/create-campaign')}
+                  className="inline-flex items-center px-5 py-2.5 text-sm font-medium text-white bg-gray-900 border border-transparent rounded-lg hover:bg-gray-800 transition-colors duration-200"
+                >
+                  <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+                  </svg>
+                  Create Campaign
+                </button>
+                <button
+                  onClick={handleLogout}
+                  className="inline-flex items-center px-5 py-2.5 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors duration-200"
+                >
+                  Logout
+                </button>
+              </div>
             </div>
           </div>
 
+          <div className="px-10 py-8">
+
           {error && (
-            <div className="mb-4 bg-red-50 border border-red-200 rounded-md p-3">
+            <div className="mb-6 bg-red-50 border border-red-200 rounded-md p-4">
               <p className="text-sm text-red-700">{error}</p>
             </div>
           )}
 
           {campaigns.length === 0 ? (
-            <div className="text-center py-12">
-              <p className="text-gray-500 mb-4">No campaigns yet</p>
+            <div className="text-center py-16">
+              <svg className="mx-auto h-12 w-12 text-gray-400 mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+              </svg>
+              <p className="text-gray-500 text-lg font-medium mb-6">No campaigns yet</p>
               <button
                 onClick={() => navigate('/create-campaign')}
-                className="inline-flex items-center px-4 py-2 text-sm font-medium text-indigo-600 bg-indigo-50 border border-indigo-200 rounded-md hover:bg-indigo-100"
+                className="inline-flex items-center px-5 py-2.5 text-sm font-medium text-gray-700 bg-gray-100 border border-gray-300 rounded-lg hover:bg-gray-200 transition-colors duration-200"
               >
                 Create Your First Campaign
               </button>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto rounded-lg border border-gray-200">
               <table className="min-w-full divide-y divide-gray-200">
                 <thead className="bg-gray-50">
                   <tr>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                       Campaign
                     </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                       Agent ID
                     </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                       Status
                     </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                       Contacts
                     </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                       Completed
                     </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                       Created
                     </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                       Actions
                     </th>
                   </tr>
                 </thead>
                 <tbody className="bg-white divide-y divide-gray-200">
                   {campaigns.map((campaign) => (
-                    <tr key={campaign.id}>
+                    <tr key={campaign.id} className="hover:bg-gray-50 transition-colors duration-150">
                       <td className="px-6 py-4 whitespace-nowrap">
                         <Link
                           to={`/campaign/${campaign.id}`}
-                          className="text-sm font-medium text-indigo-600 hover:text-indigo-900"
+                          className="text-sm font-medium text-gray-900 hover:text-gray-700"
                         >
                           {campaign.name}
                         </Link>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
-                        <div className="text-sm text-gray-500">{campaign.dasha_agent_id}</div>
+                        <div className="text-sm text-gray-600 font-mono">{campaign.dasha_agent_id}</div>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
-                        <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${getStatusColor(campaign.status)}`}>
-                          {campaign.status}
+                        <span className={`px-3 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${getStatusColor(campaign.status)}`}>
+                          {campaign.status.charAt(0).toUpperCase() + campaign.status.slice(1)}
                         </span>
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
                         {campaign.total_contacts}
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
                         {campaign.completed_calls}
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
                         {formatDate(campaign.created_at)}
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm font-medium space-x-2">
+                      <td className="px-6 py-4 whitespace-nowrap text-sm font-medium space-x-3">
                         {campaign.status === 'pending' && (
                           <button
                             onClick={() => handleStart(campaign.id)}
                             disabled={starting === campaign.id}
-                            className="text-indigo-600 hover:text-indigo-900 disabled:text-gray-400"
+                            className="text-gray-700 hover:text-gray-900 disabled:text-gray-400 transition-colors duration-200"
                           >
                             {starting === campaign.id ? 'Starting...' : 'Start'}
                           </button>
                         )}
                         {campaign.status === 'running' && (
-                          <span className="text-blue-600">Running...</span>
+                          <span className="text-gray-600">Running...</span>
                         )}
                         <button
                           onClick={() => handleDelete(campaign.id)}
                           disabled={deleting === campaign.id}
-                          className="text-red-600 hover:text-red-900 disabled:text-gray-400"
+                          className="text-red-600 hover:text-red-800 disabled:text-gray-400 transition-colors duration-200"
                         >
                           {deleting === campaign.id ? 'Deleting...' : 'Delete'}
                         </button>
@@ -241,6 +251,7 @@ export default function CampaignsPage() {
               </table>
             </div>
           )}
+          </div>
         </div>
       </div>
     </div>

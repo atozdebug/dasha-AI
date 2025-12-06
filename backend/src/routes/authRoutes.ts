@@ -7,6 +7,8 @@ import { Router, Request, Response } from 'express';
 import { hashPassword, comparePassword, generateToken } from '../modules/auth/authService';
 import { createUser, getUserByUsername, getUserByEmail } from '../database/userRepository';
 import { logger } from '../modules/config/logger';
+import { validateRequest } from '../middleware/validateRequest';
+import { registerSchema, loginSchema } from '../schemas/authSchemas';
 
 const router = Router();
 
@@ -14,24 +16,9 @@ const router = Router();
  * POST /api/auth/register
  * Register a new user
  */
-router.post('/register', async (req: Request, res: Response) => {
+router.post('/register', validateRequest(registerSchema), async (req: Request, res: Response) => {
   try {
     const { username, email, password } = req.body;
-
-    // Validation
-    if (!username || !email || !password) {
-      return res.status(400).json({
-        success: false,
-        error: 'Username, email, and password are required',
-      });
-    }
-
-    if (password.length < 6) {
-      return res.status(400).json({
-        success: false,
-        error: 'Password must be at least 6 characters',
-      });
-    }
 
     // Check if user already exists
     const existingUser = await getUserByUsername(username);
@@ -90,17 +77,12 @@ router.post('/register', async (req: Request, res: Response) => {
  * POST /api/auth/login
  * Login user
  */
-router.post('/login', async (req: Request, res: Response) => {
+router.post('/login', (req, res, next) => {
+  logger.info(`Login request received`, { body: req.body });
+  next();
+}, validateRequest(loginSchema), async (req: Request, res: Response) => {
   try {
     const { username, password } = req.body;
-
-    // Validation
-    if (!username || !password) {
-      return res.status(400).json({
-        success: false,
-        error: 'Username and password are required',
-      });
-    }
 
     // Get user
     const user = await getUserByUsername(username);

@@ -1,0 +1,71 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id            Int      @id @default(autoincrement())
+  username      String   @unique
+  email         String   @unique
+  password_hash String
+  created_at    DateTime @default(now())
+
+  @@map("users")
+}
+
+model Campaign {
+  id              Int               @id @default(autoincrement())
+  name            String
+  dasha_agent_id  String
+  status          String            @default("pending") // Using String for flexibility, validated by Zod/Enums in app
+  total_contacts  Int               @default(0)
+  completed_calls Int               @default(0)
+  created_at      DateTime          @default(now())
+  contacts        CampaignContact[]
+  callLogs        CampaignCallLog[]
+
+  @@map("campaigns")
+}
+
+model CampaignContact {
+  id              Int               @id @default(autoincrement())
+  campaign_id     Int
+  name            String?
+  phone           String
+  metadata        String? // JSON stored as string
+  call_status     String            @default("pending")
+  retry_count     Int               @default(0)
+  last_attempt_at DateTime?
+  campaign        Campaign          @relation(fields: [campaign_id], references: [id], onDelete: Cascade)
+  callLogs        CampaignCallLog[]
+
+  @@index([campaign_id])
+  @@index([phone])
+  @@index([call_status])
+  @@map("campaign_contacts")
+}
+
+model CampaignCallLog {
+  id               Int             @id @default(autoincrement())
+  campaign_id      Int
+  contact_id       Int
+  call_id          String?
+  status           String // initiated, connected, failed
+  timestamp        DateTime        @default(now())
+  duration_seconds Int             @default(0)
+  error_message    String?
+  inspector_url    String?
+  recording_url    String?
+  campaign         Campaign        @relation(fields: [campaign_id], references: [id], onDelete: Cascade)
+  contact          CampaignContact @relation(fields: [contact_id], references: [id], onDelete: Cascade)
+
+  @@index([campaign_id])
+  @@index([contact_id])
+  @@index([call_id])
+  @@index([timestamp])
+  @@map("campaign_call_logs")
+}
+

@@ -6,7 +6,7 @@
 
 import axios from 'axios';
 import pLimit from 'p-limit';
-import { config } from '../modules/config/envConfig';
+import { config } from '../config/env';
 import { logger } from '../modules/config/logger';
 import { ProcessedRow } from './csvProcessor';
 

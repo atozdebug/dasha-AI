@@ -6,9 +6,10 @@
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import { logger } from '../config/logger';
+import { config } from '../../config/env';
 
-const JWT_SECRET: string = process.env.JWT_SECRET || 'your-secret-key-change-in-production';
-const JWT_EXPIRES_IN: string = process.env.JWT_EXPIRES_IN || '7d';
+const JWT_SECRET: string = config.jwt.secret;
+const JWT_EXPIRES_IN: string = config.jwt.expiresIn;
 
 export interface TokenPayload {
   userId: number;

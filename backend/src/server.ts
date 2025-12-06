@@ -5,23 +5,19 @@
 
 import express from 'express';
 import cors from 'cors';
-import dotenv from 'dotenv';
+import { config } from './config/env';
 import { logger } from './modules/config/logger';
-import { initializeDatabase } from './database/db';
+// import { initializeDatabase } from './database/db'; // No longer needed with Prisma
 import apiRoutes from './routes/apiRoutes';
 
-// Load environment variables
-// Load from backend directory (where .env file is located)
-dotenv.config({ path: process.env.ENV_FILE_PATH || '.env' });
-
 const app = express();
-const PORT = process.env.PORT || 3000;
+const PORT = config.port;
 
 // Middleware - CORS configuration
 const corsOptions = {
   origin: function (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) {
-    const allowedOrigins = process.env.CORS_ORIGIN 
-      ? process.env.CORS_ORIGIN.split(',').map(o => o.trim())
+    const allowedOrigins = config.cors.origin.length > 0 
+      ? config.cors.origin 
       : ['http://localhost:3001', 'http://localhost:8080'];
     
     // Allow requests with no origin (like mobile apps, Postman, webhooks, etc.)
@@ -74,31 +70,31 @@ import agentRoutes from './routes/agentRoutes';
 app.use('/api/auth', authRoutes);
 app.use('/api', apiRoutes);
 app.use('/api', campaignRoutes);
-app.use('/api', agentRoutes);
-
-// Error handling middleware
-app.use((err: Error, req: express.Request, res: express.Response, next: express.NextFunction) => {
-  logger.error('Unhandled error:', err);
-  res.status(500).json({ 
-    error: 'Internal server error',
-    message: process.env.NODE_ENV === 'development' ? err.message : undefined
-  });
-});
-
-// Start server
-async function startServer() {
-  try {
-    // Initialize PostgreSQL database
-    logger.info('Initializing PostgreSQL database...');
-    await initializeDatabase();
-    // logger.info('PostgreSQL database initialized successfully');
-
-    // Start Express server
-    app.listen(PORT, () => {
-      logger.info(`Server running on http://localhost:${PORT}`);
-      logger.info(`Environment: ${process.env.NODE_ENV || 'development'}`);
+    app.use('/api', agentRoutes);
+    
+    // Error handling middleware
+    app.use((err: Error, req: express.Request, res: express.Response, next: express.NextFunction) => {
+      logger.error('Unhandled error:', err);
+      res.status(500).json({ 
+        error: 'Internal server error',
+        message: config.env === 'development' ? err.message : undefined
+      });
     });
-  } catch (error) {
+    
+    // Start server
+    async function startServer() {
+      try {
+        // Initialize PostgreSQL database via Prisma
+        // Prisma connects lazily, but we can test connection if desired
+        logger.info('Initializing Server...');
+        // await initializeDatabase();
+    
+        // Start Express server
+        app.listen(PORT, () => {
+          logger.info(`Server running on http://localhost:${PORT}`);
+          logger.info(`Environment: ${config.env}`);
+        });
+      } catch (error) {
     logger.error('Failed to start server:', error);
     process.exit(1);
   }

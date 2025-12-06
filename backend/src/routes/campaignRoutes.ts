@@ -5,6 +5,11 @@
 
 import { Router, Request, Response } from 'express';
 import { authenticate } from '../modules/auth/authMiddleware';
+import { validateRequest } from '../middleware/validateRequest';
+import {
+  campaignIdSchema,
+  campaignLogsSchema,
+} from '../schemas/campaignSchemas';
 import {
   getAllCampaigns,
   getCampaign,
@@ -39,14 +44,10 @@ router.get('/campaigns', async (req: Request, res: Response) => {
  * GET /api/campaigns/:campaignId
  * Get campaign details with contacts and logs
  */
-router.get('/campaigns/:campaignId', async (req: Request, res: Response) => {
+router.get('/campaigns/:campaignId', validateRequest(campaignIdSchema), async (req: Request, res: Response) => {
   try {
     const campaignId = parseInt(req.params.campaignId);
     
-    if (isNaN(campaignId)) {
-      return res.status(400).json({ error: 'Invalid campaign ID' });
-    }
-
     const details = await getCampaignDetails(campaignId);
 
     if (!details.campaign) {
@@ -64,14 +65,10 @@ router.get('/campaigns/:campaignId', async (req: Request, res: Response) => {
  * GET /api/campaigns/:campaignId/contacts
  * Get contacts for a campaign
  */
-router.get('/campaigns/:campaignId/contacts', async (req: Request, res: Response) => {
+router.get('/campaigns/:campaignId/contacts', validateRequest(campaignIdSchema), async (req: Request, res: Response) => {
   try {
     const campaignId = parseInt(req.params.campaignId);
     
-    if (isNaN(campaignId)) {
-      return res.status(400).json({ error: 'Invalid campaign ID' });
-    }
-
     const contacts = await getCampaignContacts(campaignId);
     res.json({ contacts });
   } catch (error: any) {
@@ -84,15 +81,11 @@ router.get('/campaigns/:campaignId/contacts', async (req: Request, res: Response
  * GET /api/campaigns/:campaignId/logs
  * Get call logs for a campaign
  */
-router.get('/campaigns/:campaignId/logs', async (req: Request, res: Response) => {
+router.get('/campaigns/:campaignId/logs', validateRequest(campaignLogsSchema), async (req: Request, res: Response) => {
   try {
     const campaignId = parseInt(req.params.campaignId);
     const limit = parseInt(req.query.limit as string) || 100;
     
-    if (isNaN(campaignId)) {
-      return res.status(400).json({ error: 'Invalid campaign ID' });
-    }
-
     const callLogs = await getCallLogsForCampaign(campaignId, limit);
     res.json({ callLogs });
   } catch (error: any) {

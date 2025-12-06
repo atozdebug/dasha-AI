@@ -115,12 +115,8 @@ export const startCampaignRoute = async (req: Request, res: Response) => {
   try {
     const campaignId = parseInt(req.params.campaignId);
 
-    if (isNaN(campaignId)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid campaign ID',
-      });
-    }
+    // Validation handled by middleware now
+    // if (isNaN(campaignId)) { ... }
 
     const result = await startCampaign(campaignId);
 
@@ -147,12 +143,8 @@ export const deleteCampaignRoute = async (req: Request, res: Response) => {
   try {
     const campaignId = parseInt(req.params.campaignId);
 
-    if (isNaN(campaignId)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid campaign ID',
-      });
-    }
+    // Validation handled by middleware now
+    // if (isNaN(campaignId)) { ... }
 
     await deleteCampaign(campaignId);
     res.status(200).json({
@@ -177,12 +169,8 @@ export const startCall = async (req: Request, res: Response) => {
   try {
     const { endpoint, name } = req.body;
 
-    if (!endpoint) {
-      return res.status(400).json({
-        success: false,
-        message: 'endpoint (phone number) is required',
-      });
-    }
+    // Validation handled by middleware now
+    // if (!endpoint) { ... }
 
     const result = await startSingleCall(endpoint, name);
 

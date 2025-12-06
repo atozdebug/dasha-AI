@@ -3,7 +3,7 @@
  * Starts calls for an existing campaign
  */
 
-import { config } from '../config/envConfig';
+import { config } from '../../config/env';
 import { logger } from '../config/logger';
 import {
   getCampaign,
@@ -14,6 +14,7 @@ import {
   CampaignCallLogRecord,
 } from '../../database/callLogRepository';
 import { processBatchCalls, BatchCallOptions, CallResult } from '../../utils/batchService';
+import { CampaignStatus, CampaignContactCallStatus, CallLogStatus } from '../../types/enums';
 
 export interface StartCampaignResponse {
   success: boolean;
@@ -38,7 +39,7 @@ export async function startCampaign(campaignId: number): Promise<StartCampaignRe
       };
     }
 
-    if (campaign.status === 'running') {
+    if (campaign.status === CampaignStatus.RUNNING) {
       return {
         success: false,
         errors: ['Campaign is already running'],
@@ -46,7 +47,7 @@ export async function startCampaign(campaignId: number): Promise<StartCampaignRe
       };
     }
 
-    if (campaign.status === 'completed') {
+    if (campaign.status === CampaignStatus.COMPLETED) {
       return {
         success: false,
         errors: ['Campaign is already completed'],
@@ -59,8 +60,8 @@ export async function startCampaign(campaignId: number): Promise<StartCampaignRe
     // Get pending contacts or failed contacts that haven't exceeded max retries
     const maxRetries = config.campaign.maxRetries;
     const pendingContacts = contacts.filter((c) => {
-      if (c.call_status === 'pending') return true;
-      if (c.call_status === 'failed' && (c.retry_count || 0) < maxRetries) return true;
+      if (c.call_status === CampaignContactCallStatus.PENDING) return true;
+      if (c.call_status === CampaignContactCallStatus.FAILED && (c.retry_count || 0) < maxRetries) return true;
       return false;
     });
 
@@ -73,7 +74,7 @@ export async function startCampaign(campaignId: number): Promise<StartCampaignRe
     }
 
     // Update campaign status to running
-    await updateCampaign(campaignId, { status: 'running' });
+    await updateCampaign(campaignId, { status: CampaignStatus.RUNNING });
 
     // Prepare batch call options
     const batchOptions: BatchCallOptions = {
@@ -103,7 +104,7 @@ export async function startCampaign(campaignId: number): Promise<StartCampaignRe
     const phoneToContactMap = new Map(pendingContacts.map((c) => [c.phone, c]));
 
     // Create call logs and update contacts
-    const callLogs: CampaignCallLogRecord[] = [];
+    const callLogs: Omit<CampaignCallLogRecord, 'id'>[] = [];
     const errors: string[] = [];
 
     // Process results and update contacts
@@ -111,14 +112,16 @@ export async function startCampaign(campaignId: number): Promise<StartCampaignRe
       const contact = phoneToContactMap.get(result.endpoint);
 
       if (contact) {
-        const callLog: CampaignCallLogRecord = {
+        const callLog: Omit<CampaignCallLogRecord, 'id'> = {
           campaign_id: campaignId,
           contact_id: contact.id!,
           call_id: result.callId || null,
-          status: result.success ? 'initiated' : 'failed',
+          status: result.success ? CallLogStatus.INITIATED : CallLogStatus.FAILED,
           duration_seconds: 0,
           error_message: result.error || null,
-          timestamp: new Date().toISOString(), // UTC timestamp
+          timestamp: new Date(), // UTC timestamp
+          inspector_url: null,
+          recording_url: null,
         };
         callLogs.push(callLog);
 
@@ -130,9 +133,9 @@ export async function startCampaign(campaignId: number): Promise<StartCampaignRe
         // Mark as 'completed' when call is successfully initiated (job is done from campaign perspective)
         // Mark as 'failed' if call creation failed
         await updateCampaignContact(contact.id!, {
-          call_status: result.success ? 'completed' : 'failed',
+          call_status: result.success ? CampaignContactCallStatus.COMPLETED : CampaignContactCallStatus.FAILED,
           retry_count: newRetryCount,
-          last_attempt_at: new Date().toISOString(), // UTC timestamp
+          last_attempt_at: new Date(), // UTC timestamp
         });
 
         if (!result.success && result.error) {
@@ -154,22 +157,22 @@ export async function startCampaign(campaignId: number): Promise<StartCampaignRe
     // Once a call is initiated, the contact is marked as 'completed'
     // So we only need to check for pending or retriable failed contacts
     const remainingContacts = updatedContacts.filter((c) => {
-      if (c.call_status === 'pending') return true;
-      if (c.call_status === 'failed' && (c.retry_count || 0) < maxRetries) return true;
+      if (c.call_status === CampaignContactCallStatus.PENDING) return true;
+      if (c.call_status === CampaignContactCallStatus.FAILED && (c.retry_count || 0) < maxRetries) return true;
       return false;
     });
 
     // Determine final status
-    let finalStatus: 'pending' | 'running' | 'completed' | 'failed';
+    let finalStatus: CampaignStatus;
     if (remainingContacts.length === 0) {
       // All contacts have been processed (either completed or exceeded max retries)
       // Campaign is complete once all calls are initiated
-      finalStatus = 'completed';
+      finalStatus = CampaignStatus.COMPLETED;
     } else {
       // Some contacts are still pending or can be retried
       // If we successfully initiated at least one call, keep as running
       // Otherwise, mark as failed
-      finalStatus = summary.successful > 0 ? 'running' : 'failed';
+      finalStatus = summary.successful > 0 ? CampaignStatus.RUNNING : CampaignStatus.FAILED;
     }
 
     await updateCampaign(campaignId, {
@@ -191,7 +194,7 @@ export async function startCampaign(campaignId: number): Promise<StartCampaignRe
 
     // Update campaign status to failed
     try {
-      await updateCampaign(campaignId, { status: 'failed' });
+      await updateCampaign(campaignId, { status: CampaignStatus.FAILED });
     } catch (updateError) {
       logger.error('Failed to update campaign status to failed:', updateError);
     }

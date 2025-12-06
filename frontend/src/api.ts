@@ -143,7 +143,13 @@ export const api = {
       if (response.status === 401) {
         throw new Error('Unauthorized - Please login');
       }
-      throw new Error('Failed to fetch agents');
+      // Try to get the actual error message from the backend
+      try {
+        const errorData = await response.json();
+        throw new Error(errorData.message || errorData.error || 'Failed to fetch agents');
+      } catch (parseError) {
+        throw new Error(`Failed to fetch agents: ${response.statusText || 'Unknown error'}`);
+      }
     }
     return response.json();
   },

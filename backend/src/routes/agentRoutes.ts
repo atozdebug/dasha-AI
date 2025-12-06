@@ -22,10 +22,17 @@ router.get('/agents', async (req: Request, res: Response) => {
     const agents = await fetchAgents();
     res.json({ agents });
   } catch (error: any) {
-    logger.error('Error fetching agents:', error);
-    res.status(500).json({
+    logger.error('Error fetching agents in route:', error);
+    
+    // Return appropriate status code based on error type
+    const statusCode = error.message?.includes('Invalid Dasha API key') ? 401
+      : error.message?.includes('Access denied') ? 403
+      : error.message?.includes('Cannot connect') ? 503
+      : 500;
+    
+    res.status(statusCode).json({
       error: 'Failed to fetch agents',
-      message: error.message,
+      message: error.message || 'Unknown error occurred',
     });
   }
 });

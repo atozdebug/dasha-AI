@@ -3,8 +3,9 @@
  */
 
 import winston from 'winston';
+import { config } from '../../config/env';
 
-const logLevel = process.env.LOG_LEVEL || 'info';
+const logLevel = config.logging.level;
 
 export const logger = winston.createLogger({
   level: logLevel,
@@ -31,7 +32,7 @@ export const logger = winston.createLogger({
   ],
 });
 
-// if (process.env.NODE_ENV !== 'production') {
+// if (config.env !== 'production') {
 //   logger.add(new winston.transports.Console({
 //     format: winston.format.simple()
 //   }));

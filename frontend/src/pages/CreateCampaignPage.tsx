@@ -35,11 +35,20 @@ export default function CreateCampaignPage() {
 
   const loadAgents = async () => {
     setLoadingAgents(true);
+    setError(null); // Clear previous errors
     try {
       const data = await api.getAgents();
-      setAgents(data.agents || []);
+      if (data.agents && Array.isArray(data.agents)) {
+        setAgents(data.agents);
+      } else {
+        setAgents([]);
+        setError('No agents found. Please check your Dasha API key and ensure you have agents created in your Dasha account.');
+      }
     } catch (err: any) {
-      setError('Failed to load agents: ' + err.message);
+      console.error('Error loading agents:', err);
+      const errorMessage = err.message || 'Failed to load agents';
+      setError(errorMessage);
+      setAgents([]);
     } finally {
       setLoadingAgents(false);
     }
@@ -87,11 +96,11 @@ export default function CreateCampaignPage() {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-3xl mx-auto">
-        <div className="bg-white shadow rounded-lg p-6">
-          <div className="mb-6">
-            <h1 className="text-3xl font-bold text-gray-900 mb-2">
+    <div className="min-h-screen bg-gray-50 py-6 px-4 sm:px-6 lg:px-12">
+      <div className="max-w-[95%] mx-auto">
+        <div className="bg-white shadow-lg rounded-lg overflow-hidden">
+          <div className="px-10 py-8 border-b border-gray-200">
+            <h1 className="text-3xl font-bold text-gray-900 mb-3">
               Create New Campaign
             </h1>
             <p className="text-gray-600">
@@ -99,7 +108,8 @@ export default function CreateCampaignPage() {
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-6">
+          <div className="px-10 py-8">
+          <form onSubmit={handleSubmit} className="space-y-8">
             {/* Campaign Name */}
             <div>
               <label htmlFor="name" className="block text-sm font-medium text-gray-700 mb-1">
@@ -112,7 +122,7 @@ export default function CreateCampaignPage() {
                 value={formData.name}
                 onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                 placeholder="My Campaign"
-                className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
+                className="w-full px-4 py-2.5 border border-gray-300 rounded-lg shadow-sm focus:outline-none focus:ring-gray-500 focus:border-gray-500"
               />
             </div>
 
@@ -122,7 +132,7 @@ export default function CreateCampaignPage() {
                 Dasha Agent <span className="text-red-500">*</span>
               </label>
               {loadingAgents ? (
-                <div className="px-3 py-2 border border-gray-300 rounded-md bg-gray-50">
+                <div className="px-4 py-2.5 border border-gray-300 rounded-lg bg-gray-50">
                   <p className="text-sm text-gray-500">Loading agents...</p>
                 </div>
               ) : (
@@ -131,7 +141,7 @@ export default function CreateCampaignPage() {
                   required
                   value={formData.agentId}
                   onChange={(e) => setFormData({ ...formData, agentId: e.target.value })}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
+                  className="w-full px-4 py-2.5 border border-gray-300 rounded-lg shadow-sm focus:outline-none focus:ring-gray-500 focus:border-gray-500"
                 >
                   <option value="">Select an agent</option>
                   {agents.map((agent) => (
@@ -162,36 +172,37 @@ export default function CreateCampaignPage() {
 
             {/* Error Message */}
             {error && (
-              <div className="bg-red-50 border border-red-200 rounded-md p-3">
+              <div className="bg-red-50 border border-red-200 rounded-lg p-4">
                 <p className="text-sm text-red-700">{error}</p>
               </div>
             )}
 
             {/* Success Message */}
             {success && (
-              <div className="bg-green-50 border border-green-200 rounded-md p-3">
+              <div className="bg-green-50 border border-green-200 rounded-lg p-4">
                 <p className="text-sm text-green-700">{success}</p>
               </div>
             )}
 
             {/* Action Buttons */}
-            <div className="flex items-center justify-between pt-4 border-t">
+            <div className="flex items-center justify-between pt-6 border-t border-gray-200">
               <button
                 type="button"
                 onClick={() => navigate('/campaigns')}
-                className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
+                className="px-5 py-2.5 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-gray-500 transition-colors duration-200"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={loading || loadingAgents || !formData.name || !formData.agentId || !csvFile}
-                className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 disabled:bg-gray-400 disabled:cursor-not-allowed"
+                className="px-5 py-2.5 text-sm font-medium text-white bg-gray-900 border border-transparent rounded-lg hover:bg-gray-800 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-gray-500 disabled:bg-gray-400 disabled:cursor-not-allowed transition-colors duration-200"
               >
                 {loading ? 'Creating...' : 'Create Campaign'}
               </button>
             </div>
           </form>
+          </div>
         </div>
       </div>
     </div>

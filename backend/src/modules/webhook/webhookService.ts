@@ -6,6 +6,7 @@ import {
   getCampaign,
   updateCampaign,
 } from '../../database/callLogRepository';
+import { CampaignStatus, CampaignContactCallStatus, CallLogStatus } from '../../types/enums';
 
 interface WebhookPayload {
   type?: string;
@@ -90,7 +91,7 @@ async function handleCompletedCall(callId: string, payload: WebhookPayload, call
     const errorMessage = finishReason || payload.result?.failDetails || 'Call completed with failure';
     
     await updateCallLogByCallId(callId, {
-      status: 'failed',
+      status: CallLogStatus.FAILED,
       duration_seconds: durationSeconds,
       error_message: errorMessage,
       inspector_url: payload.inspectorUrl || null,
@@ -98,7 +99,7 @@ async function handleCompletedCall(callId: string, payload: WebhookPayload, call
     });
 
     await updateCampaignContact(callLog.contact_id, {
-      call_status: 'failed',
+      call_status: CampaignContactCallStatus.FAILED,
     });
 
     logger.info(`Call ${callId} completed but failed`, {
@@ -109,7 +110,7 @@ async function handleCompletedCall(callId: string, payload: WebhookPayload, call
   } else {
     // Successful call completion
     await updateCallLogByCallId(callId, {
-      status: 'connected',
+      status: CallLogStatus.CONNECTED,
       duration_seconds: durationSeconds,
       error_message: null,
       inspector_url: payload.inspectorUrl || null,
@@ -117,7 +118,7 @@ async function handleCompletedCall(callId: string, payload: WebhookPayload, call
     });
 
     await updateCampaignContact(callLog.contact_id, {
-      call_status: 'completed',
+      call_status: CampaignContactCallStatus.COMPLETED,
     });
 
     logger.info(`Call ${callId} completed successfully`, {
@@ -151,7 +152,7 @@ async function handleFailedCall(callId: string, payload: WebhookPayload, callLog
   const durationSeconds = Math.round(payload.durationSeconds || 0);
 
   await updateCallLogByCallId(callId, {
-    status: 'failed',
+    status: CallLogStatus.FAILED,
     duration_seconds: durationSeconds,
     error_message: errorMessage,
     inspector_url: payload.inspectorUrl || null,
@@ -159,7 +160,7 @@ async function handleFailedCall(callId: string, payload: WebhookPayload, callLog
   });
 
   await updateCampaignContact(callLog.contact_id, {
-    call_status: 'failed',
+    call_status: CampaignContactCallStatus.FAILED,
   });
 
   logger.info(`Call ${callId} failed`, {

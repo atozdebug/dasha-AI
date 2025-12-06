@@ -5,7 +5,7 @@
 
 import { processCSV } from '../../utils/csvProcessor';
 import { processBatchCalls, BatchCallOptions, CallResult } from '../../utils/batchService';
-import { config } from '../config/envConfig';
+import { config } from '../../config/env';
 import { logger } from '../config/logger';
 import {
   createCampaign,
@@ -18,6 +18,7 @@ import {
   CampaignContactRecord,
   CampaignCallLogRecord,
 } from '../../database/callLogRepository';
+import { CampaignStatus, CampaignContactCallStatus, CallLogStatus } from '../../types/enums';
 
 export interface CampaignRequest {
   name?: string; // Campaign name
@@ -59,7 +60,11 @@ export async function startBulkCampaign(
 ): Promise<CampaignResponse> {
   try {
     const campaignName = request.name || generateCampaignName();
-    const agentId = request.agentId || config.dasha.agentId;
+    // The apiKey is in config.dasha.apiKey, but agentId is not in the global config currently.
+    // It seems agentId was expected to be in config but isn't in the current env.ts
+    // We should either add it to env.ts or expect it in the request.
+    // For now, let's assume it must be in the request or we fail.
+    const agentId = request.agentId;
 
     if (!agentId) {
       return {
@@ -133,25 +138,26 @@ export async function startBulkCampaign(
     };
 
     // Create campaign record in database
-    const campaignRecord: CampaignRecord = {
+    const campaignRecord: Omit<CampaignRecord, 'id' | 'created_at'> = {
       name: campaignName,
       dasha_agent_id: agentId,
-      status: 'running',
+      status: CampaignStatus.RUNNING,
       total_contacts: validRows.length + invalidRows.length,
       completed_calls: 0,
     };
     const campaignDbId = await createCampaign(campaignRecord);
 
     // Create campaign contacts in database
-    const contacts: CampaignContactRecord[] = validRows.map((row) => ({
+    const contacts: Omit<CampaignContactRecord, 'id'>[] = validRows.map((row) => ({
       campaign_id: campaignDbId,
       name: row.name || null,
       phone: row.endpoint,
       metadata: Object.keys(row).filter(k => !['endpoint', 'name', 'valid', 'error_message'].includes(k)).length > 0
         ? JSON.stringify(Object.fromEntries(Object.entries(row).filter(([k]) => !['endpoint', 'name', 'valid', 'error_message'].includes(k))))
         : null,
-      call_status: 'pending',
+      call_status: CampaignContactCallStatus.PENDING,
       retry_count: 0,
+      last_attempt_at: null,
     }));
 
     // Add invalid rows as contacts with failed status
@@ -161,8 +167,9 @@ export async function startBulkCampaign(
         name: row.name || null,
         phone: row.endpoint || 'unknown',
         metadata: null,
-        call_status: 'failed',
+        call_status: CampaignContactCallStatus.FAILED,
         retry_count: 0,
+        last_attempt_at: null,
       });
     });
 
@@ -179,7 +186,7 @@ export async function startBulkCampaign(
     // Map results to contacts and create call logs
     // Note: Contacts array has validRows first, then invalidRows
     // Results array only has validRows, so we map by index in the first part of savedContacts
-    const mappedCallLogs: CampaignCallLogRecord[] = [];
+    const mappedCallLogs: Omit<CampaignCallLogRecord, 'id'>[] = [];
 
     // Create a map of phone to contact for easier lookup
     const phoneToContactMap = new Map<string, CampaignContactRecord>();
@@ -193,20 +200,24 @@ export async function startBulkCampaign(
       const contact = phoneToContactMap.get(result.endpoint);
 
       if (contact) {
-        const callLog: CampaignCallLogRecord = {
+        const callLog: Omit<CampaignCallLogRecord, 'id'> = {
           campaign_id: campaignDbId,
           contact_id: contact.id!,
-          status: result.success ? 'initiated' : 'failed',
+          call_id: null,
+          status: result.success ? CallLogStatus.INITIATED : CallLogStatus.FAILED,
           duration_seconds: 0,
           error_message: result.error || null,
+          inspector_url: null,
+          recording_url: null,
+          timestamp: new Date(),
         };
         mappedCallLogs.push(callLog);
 
         // Update contact status
         await updateCampaignContact(contact.id!, {
-          call_status: result.success ? 'completed' : 'failed',
+          call_status: result.success ? CampaignContactCallStatus.COMPLETED : CampaignContactCallStatus.FAILED,
           retry_count: result.attempt || 1,
-          last_attempt_at: new Date().toISOString(),
+          last_attempt_at: new Date(),
         });
       }
     }
@@ -221,7 +232,7 @@ export async function startBulkCampaign(
 
     // Update campaign in database
     await updateCampaign(campaignDbId, {
-      status: summary.successful > 0 ? 'completed' : 'failed',
+      status: summary.successful > 0 ? CampaignStatus.COMPLETED : CampaignStatus.FAILED,
       completed_calls: summary.successful,
     });
 
