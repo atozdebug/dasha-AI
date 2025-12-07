@@ -4,10 +4,10 @@
  */
 
 export default function CSVFormatGuide() {
-  const exampleCSV = `name,phone,company,notes
-John Doe,+15551234567,Acme Corp,First test call
-Jane Smith,+15559876543,Tech Solutions,Second test call
-Bob Johnson,+15555551234,Global Inc,Third test call`;
+  const exampleCSV = `phone,name,company,notes
++15551234567,John Doe,Acme Corp,First test call
++15559876543,Jane Smith,Tech Solutions,Second test call
+15555551234,Bob Johnson,Global Inc,Third test call`;
 
   return (
     <div className="mt-4 p-4 bg-gray-50 border border-gray-200 rounded-md">
@@ -20,7 +20,7 @@ Bob Johnson,+15555551234,Global Inc,Third test call`;
             <h4 className="text-xs font-semibold text-gray-700 mb-2">Required Columns:</h4>
             <ul className="text-xs text-gray-600 space-y-1 ml-4">
               <li>
-                <code className="bg-gray-200 px-1.5 py-0.5 rounded">phone</code> - Phone number in E.164 format (must start with +)
+                <code className="bg-gray-200 px-1.5 py-0.5 rounded">phone</code> - Phone number in E.164 format (e.g., +15551234567). The system will automatically add the + prefix if missing.
               </li>
             </ul>
           </div>

@@ -6,8 +6,10 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useAgents } from '../context/AgentsContext';
 import { formatDateSync } from '../utils/dateFormatter';
 import { api } from '../api';
+import { CampaignsListSkeleton } from '../components/Skeleton';
 
 interface Campaign {
   id: number;
@@ -17,6 +19,7 @@ interface Campaign {
   total_contacts: number;
   completed_calls: number;
   created_at: string;
+  batch_count?: number;
 }
 
 export default function CampaignsPage() {
@@ -25,8 +28,7 @@ export default function CampaignsPage() {
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [starting, setStarting] = useState<number | null>(null);
-  const [deleting, setDeleting] = useState<number | null>(null);
+  const { agentMap } = useAgents(); // Use agents from context
 
   const handleLogout = () => {
     logout();
@@ -42,6 +44,7 @@ export default function CampaignsPage() {
     try {
       const data = await api.getCampaigns();
       setCampaigns(data.campaigns || []);
+      // Agent names are loaded from context, no need to fetch here
     } catch (err: any) {
       setError('Failed to load campaigns: ' + err.message);
     } finally {
@@ -49,34 +52,6 @@ export default function CampaignsPage() {
     }
   };
 
-  const handleStart = async (campaignId: number) => {
-    setStarting(campaignId);
-    try {
-      const data = await api.startCampaign(campaignId);
-      alert(`Campaign started: ${data.message || 'Success'}`);
-      loadCampaigns(); // Refresh list
-    } catch (err: any) {
-      alert('Failed to start campaign: ' + err.message);
-    } finally {
-      setStarting(null);
-    }
-  };
-
-  const handleDelete = async (campaignId: number) => {
-    if (!confirm('Are you sure you want to delete this campaign? This action cannot be undone.')) {
-      return;
-    }
-
-    setDeleting(campaignId);
-    try {
-      await api.deleteCampaign(campaignId);
-      setCampaigns(campaigns.filter((c) => c.id !== campaignId));
-    } catch (err: any) {
-      alert('Failed to delete campaign: ' + err.message);
-    } finally {
-      setDeleting(null);
-    }
-  };
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -101,10 +76,13 @@ export default function CampaignsPage() {
     return (
       <div className="min-h-screen bg-gray-50 py-6 px-4 sm:px-6 lg:px-12">
         <div className="max-w-[95%] mx-auto">
-          <div className="bg-white shadow-lg rounded-lg p-8">
-            <div className="flex items-center justify-center space-x-3">
-              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-600"></div>
-              <p className="text-gray-600 text-lg">Loading campaigns...</p>
+          <div className="bg-white shadow-lg rounded-lg overflow-hidden">
+            <div className="px-10 py-8 border-b border-gray-200">
+              <div className="animate-pulse bg-gray-200 rounded h-8 w-48 mb-3"></div>
+              <div className="animate-pulse bg-gray-200 rounded h-4 w-64"></div>
+            </div>
+            <div className="px-10 py-8">
+              <CampaignsListSkeleton />
             </div>
           </div>
         </div>
@@ -177,10 +155,13 @@ export default function CampaignsPage() {
                       Campaign
                     </th>
                     <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
-                      Agent ID
+                      Agent
                     </th>
                     <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                       Status
+                    </th>
+                    <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                      Batches
                     </th>
                     <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                       Contacts
@@ -190,9 +171,6 @@ export default function CampaignsPage() {
                     </th>
                     <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                       Created
-                    </th>
-                    <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
-                      Actions
                     </th>
                   </tr>
                 </thead>
@@ -208,12 +186,24 @@ export default function CampaignsPage() {
                         </Link>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
-                        <div className="text-sm text-gray-600 font-mono">{campaign.dasha_agent_id}</div>
+                        <div className="text-sm text-gray-600">
+                          {agentMap[campaign.dasha_agent_id] ? (
+                            <span>
+                              {agentMap[campaign.dasha_agent_id]}{' '}
+                              <span className="font-mono text-gray-500">({campaign.dasha_agent_id})</span>
+                            </span>
+                          ) : (
+                            <span className="font-mono">{campaign.dasha_agent_id}</span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
                         <span className={`px-3 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${getStatusColor(campaign.status)}`}>
                           {campaign.status.charAt(0).toUpperCase() + campaign.status.slice(1)}
                         </span>
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
+                        {campaign.batch_count ?? 0}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
                         {campaign.total_contacts}
@@ -223,27 +213,6 @@ export default function CampaignsPage() {
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
                         {formatDate(campaign.created_at)}
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm font-medium space-x-3">
-                        {campaign.status === 'pending' && (
-                          <button
-                            onClick={() => handleStart(campaign.id)}
-                            disabled={starting === campaign.id}
-                            className="text-gray-700 hover:text-gray-900 disabled:text-gray-400 transition-colors duration-200"
-                          >
-                            {starting === campaign.id ? 'Starting...' : 'Start'}
-                          </button>
-                        )}
-                        {campaign.status === 'running' && (
-                          <span className="text-gray-600">Running...</span>
-                        )}
-                        <button
-                          onClick={() => handleDelete(campaign.id)}
-                          disabled={deleting === campaign.id}
-                          className="text-red-600 hover:text-red-800 disabled:text-gray-400 transition-colors duration-200"
-                        >
-                          {deleting === campaign.id ? 'Deleting...' : 'Delete'}
-                        </button>
                       </td>
                     </tr>
                   ))}

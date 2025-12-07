@@ -144,18 +144,21 @@ export async function startBulkCampaign(
       status: CampaignStatus.RUNNING,
       total_contacts: validRows.length + invalidRows.length,
       completed_calls: 0,
+      batch_size: null, // Not set in old startBulkCampaign flow
+      simultaneous_call_limit: null, // Not set in old startBulkCampaign flow
     };
     const campaignDbId = await createCampaign(campaignRecord);
 
     // Create campaign contacts in database
     const contacts: Omit<CampaignContactRecord, 'id'>[] = validRows.map((row) => ({
       campaign_id: campaignDbId,
+      batch_id: null, // Old flow doesn't use batches
       name: row.name || null,
       phone: row.endpoint,
       metadata: Object.keys(row).filter(k => !['endpoint', 'name', 'valid', 'error_message'].includes(k)).length > 0
         ? JSON.stringify(Object.fromEntries(Object.entries(row).filter(([k]) => !['endpoint', 'name', 'valid', 'error_message'].includes(k))))
         : null,
-      call_status: CampaignContactCallStatus.PENDING,
+      call_status: CampaignContactCallStatus.ADDED_IN_QUEUE, // Updated to new status
       retry_count: 0,
       last_attempt_at: null,
     }));
@@ -164,6 +167,7 @@ export async function startBulkCampaign(
     invalidRows.forEach((row) => {
       contacts.push({
         campaign_id: campaignDbId,
+        batch_id: null, // Invalid rows don't get assigned to batches
         name: row.name || null,
         phone: row.endpoint || 'unknown',
         metadata: null,
@@ -210,12 +214,16 @@ export async function startBulkCampaign(
           inspector_url: null,
           recording_url: null,
           timestamp: new Date(),
+          started_at: null, // Will be updated from webhook
+          finished_at: null, // Will be updated from webhook
+          transcript: null,
+          transcript_available: false,
         };
         mappedCallLogs.push(callLog);
 
         // Update contact status
         await updateCampaignContact(contact.id!, {
-          call_status: result.success ? CampaignContactCallStatus.COMPLETED : CampaignContactCallStatus.FAILED,
+          call_status: result.success ? CampaignContactCallStatus.QUEUED_IN_DASHA : CampaignContactCallStatus.FAILED,
           retry_count: result.attempt || 1,
           last_attempt_at: new Date(),
         });

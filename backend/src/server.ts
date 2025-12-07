@@ -66,11 +66,13 @@ app.use('/api/webhook', webhookRoutes);
 // API routes (with authentication)
 import authRoutes from './routes/authRoutes';
 import campaignRoutes from './routes/campaignRoutes';
+import batchRoutes from './routes/batchRoutes';
 import agentRoutes from './routes/agentRoutes';
 app.use('/api/auth', authRoutes);
 app.use('/api', apiRoutes);
 app.use('/api', campaignRoutes);
-    app.use('/api', agentRoutes);
+app.use('/api', batchRoutes);
+app.use('/api', agentRoutes);
     
     // Error handling middleware
     app.use((err: Error, req: express.Request, res: express.Response, next: express.NextFunction) => {

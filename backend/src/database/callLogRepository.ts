@@ -4,13 +4,17 @@
  */
 
 import { prisma } from '../modules/config/prisma';
-import { Campaign, CampaignContact, CampaignCallLog } from '@prisma/client';
+import { Campaign, CampaignContact, CampaignCallLog, Batch } from '@prisma/client';
 import { CampaignStatus, CampaignContactCallStatus, CallLogStatus } from '../types/enums';
 
 // Re-export types or map them
 export type CampaignRecord = Campaign;
 export type CampaignContactRecord = CampaignContact;
 export type CampaignCallLogRecord = CampaignCallLog;
+export type BatchRecord = Batch;
+
+// Re-export enums for convenience
+export { CampaignStatus, CampaignContactCallStatus, CallLogStatus } from '../types/enums';
 
 /**
  * Create a new campaign
@@ -25,6 +29,8 @@ export async function createCampaign(campaign: Omit<Campaign, 'id' | 'created_at
       status: campaign.status,
       total_contacts: campaign.total_contacts,
       completed_calls: campaign.completed_calls,
+      batch_size: campaign.batch_size ?? null,
+      simultaneous_call_limit: campaign.simultaneous_call_limit ?? null,
     },
   });
 
@@ -66,11 +72,24 @@ export async function getCampaignByName(name: string): Promise<CampaignRecord | 
 /**
  * Get all campaigns
  */
-export async function getAllCampaigns(limit: number = 50): Promise<CampaignRecord[]> {
-  return prisma.campaign.findMany({
+export async function getAllCampaigns(limit: number = 50): Promise<(CampaignRecord & { batch_count: number })[]> {
+  const campaigns = await prisma.campaign.findMany({
     orderBy: { created_at: 'desc' },
     take: limit,
+    include: {
+      _count: {
+        select: {
+          batches: true,
+        },
+      },
+    },
   });
+
+  // Map to include batch_count and remove _count
+  return campaigns.map(({ _count, ...campaign }) => ({
+    ...campaign,
+    batch_count: _count.batches,
+  })) as (CampaignRecord & { batch_count: number })[];
 }
 
 /**
@@ -80,6 +99,7 @@ export async function createCampaignContact(contact: Omit<CampaignContact, 'id'>
   const newContact = await prisma.campaignContact.create({
     data: {
       campaign_id: contact.campaign_id,
+      batch_id: contact.batch_id ?? null,
       name: contact.name,
       phone: contact.phone,
       metadata: contact.metadata,
@@ -140,6 +160,10 @@ export async function createCallLog(callLog: Omit<CampaignCallLog, 'id' | 'times
       error_message: callLog.error_message,
       inspector_url: callLog.inspector_url,
       recording_url: callLog.recording_url,
+      started_at: callLog.started_at || null,
+      finished_at: callLog.finished_at || null,
+      transcript: callLog.transcript || null,
+      transcript_available: callLog.transcript_available || false,
     },
   });
 
@@ -160,9 +184,32 @@ export async function createCallLogsBatch(callLogs: Omit<CampaignCallLog, 'id'>[
 /**
  * Get call logs for a campaign
  */
-export async function getCallLogsForCampaign(campaignId: number, limit: number = 100): Promise<CampaignCallLogRecord[]> {
+export async function getCallLogsForCampaign(campaignId: number, limit: number = 100): Promise<(CampaignCallLogRecord & {
+  contact?: {
+    phone: string;
+    call_status: string;
+    batch_id: number | null;
+    batch?: {
+      batch_number: number;
+    } | null;
+  }
+})[]> {
   return prisma.campaignCallLog.findMany({
     where: { campaign_id: campaignId },
+    include: {
+      contact: {
+        select: {
+          phone: true,
+          call_status: true,
+          batch_id: true,
+          batch: {
+            select: {
+              batch_number: true,
+            },
+          },
+        },
+      },
+    },
     orderBy: { timestamp: 'desc' },
     take: limit,
   });
@@ -189,7 +236,7 @@ export async function getCallStatistics(): Promise<{
   failedCalls: number;
 }> {
   const totalCampaigns = await prisma.campaign.count();
-  
+
   const campaignStats = await prisma.campaign.aggregate({
     _sum: {
       total_contacts: true,
@@ -284,5 +331,135 @@ export async function updateCallLogByCallId(
 export async function deleteCampaign(campaignId: number): Promise<void> {
   await prisma.campaign.delete({
     where: { id: campaignId },
+  });
+}
+
+/**
+ * Batch Repository Functions
+ */
+
+/**
+ * Create a new batch
+ */
+export async function createBatch(batch: Omit<Batch, 'id' | 'created_at'>): Promise<number> {
+  const newBatch = await prisma.batch.create({
+    data: {
+      campaign_id: batch.campaign_id,
+      batch_number: batch.batch_number,
+      status: batch.status,
+      total_leads: batch.total_leads,
+      processed_leads: batch.processed_leads || 0,
+      started_at: batch.started_at || null,
+      completed_at: batch.completed_at || null,
+    },
+  });
+  return newBatch.id;
+}
+
+/**
+ * Update batch
+ */
+export async function updateBatch(
+  batchId: number,
+  updates: Partial<Omit<Batch, 'id' | 'campaign_id' | 'created_at'>>
+): Promise<void> {
+  await prisma.batch.update({
+    where: { id: batchId },
+    data: updates,
+  });
+}
+
+/**
+ * Get batch by ID
+ */
+export async function getBatch(batchId: number): Promise<BatchRecord | null> {
+  return prisma.batch.findUnique({
+    where: { id: batchId },
+  });
+}
+
+/**
+ * Get batches for a campaign
+ */
+export async function getBatchesForCampaign(campaignId: number): Promise<BatchRecord[]> {
+  return prisma.batch.findMany({
+    where: { campaign_id: campaignId },
+    orderBy: { batch_number: 'asc' },
+  });
+}
+
+/**
+ * Update contact batch_id
+ */
+export async function updateContactBatchId(contactId: number, batchId: number | null): Promise<void> {
+  await prisma.campaignContact.update({
+    where: { id: contactId },
+    data: { batch_id: batchId },
+  });
+}
+
+/**
+ * Update multiple contacts' batch_id
+ */
+export async function updateContactsBatchId(contactIds: number[], batchId: number | null): Promise<void> {
+  await prisma.campaignContact.updateMany({
+    where: { id: { in: contactIds } },
+    data: { batch_id: batchId },
+  });
+}
+
+/**
+ * Get contacts for a specific batch
+ */
+export async function getContactsForBatch(batchId: number): Promise<CampaignContactRecord[]> {
+  return prisma.campaignContact.findMany({
+    where: { batch_id: batchId },
+    orderBy: { id: 'asc' },
+  });
+}
+
+/**
+ * Get call logs for contacts in a batch (with contact and batch info)
+ */
+export async function getCallLogsForBatch(batchId: number): Promise<(CampaignCallLogRecord & {
+  contact?: {
+    phone: string;
+    call_status: string;
+    batch_id: number | null;
+    batch?: {
+      batch_number: number;
+    } | null;
+  }
+})[]> {
+  // First get all contact IDs in this batch
+  const contacts = await prisma.campaignContact.findMany({
+    where: { batch_id: batchId },
+    select: { id: true },
+  });
+
+  const contactIds = contacts.map(c => c.id);
+
+  if (contactIds.length === 0) {
+    return [];
+  }
+
+  // Get call logs for these contacts with contact and batch info
+  return prisma.campaignCallLog.findMany({
+    where: { contact_id: { in: contactIds } },
+    include: {
+      contact: {
+        select: {
+          phone: true,
+          call_status: true,
+          batch_id: true,
+          batch: {
+            select: {
+              batch_number: true,
+            },
+          },
+        },
+      },
+    },
+    orderBy: { timestamp: 'desc' },
   });
 }

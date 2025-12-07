@@ -7,6 +7,10 @@ import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { formatDateSync } from '../utils/dateFormatter';
 import { api } from '../api';
+import { useCampaignBatchesPolling } from '../hooks/useBatchPolling';
+import { CampaignDetailsSkeleton, BatchContactsSkeleton } from '../components/Skeleton';
+import DeleteCampaignModal from '../components/DeleteCampaignModal';
+import { useAgents } from '../context/AgentsContext';
 
 interface Campaign {
   id: number;
@@ -21,9 +25,10 @@ interface Campaign {
 interface Contact {
   id: number;
   campaign_id: number;
+  batch_id?: number | null;
   name?: string;
   phone: string;
-  call_status: 'pending' | 'in_progress' | 'completed' | 'failed';
+  call_status: 'added_in_queue' | 'queued_in_dasha' | 'in_progress' | 'finished' | 'failed' | 'voicemail' | 'unavailable';
   retry_count: number;
   last_attempt_at?: string;
 }
@@ -38,6 +43,30 @@ interface CallLog {
   error_message?: string;
   inspector_url?: string | null;
   recording_url?: string | null;
+  transcript?: string | null;
+  transcript_available?: boolean;
+  started_at?: string | null;
+  finished_at?: string | null;
+  contact?: {
+    phone: string;
+    call_status?: string;
+    batch_id: number | null;
+    batch?: {
+      batch_number: number;
+    } | null;
+  };
+}
+
+interface Batch {
+  id: number;
+  campaign_id: number;
+  batch_number: number;
+  status: 'not_started' | 'running' | 'completed' | 'failed' | 'partially_completed';
+  total_leads: number;
+  processed_leads: number;
+  created_at: string;
+  started_at: string | null;
+  completed_at: string | null;
 }
 
 export default function CampaignDetailsPage() {
@@ -47,9 +76,22 @@ export default function CampaignDetailsPage() {
   const [campaign, setCampaign] = useState<Campaign | null>(null);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [callLogs, setCallLogs] = useState<CallLog[]>([]);
+  const [batches, setBatches] = useState<Batch[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'contacts' | 'logs'>('logs');
+  const [activeTab, setActiveTab] = useState<'batches' | 'contacts' | 'logs'>('batches');
+  const [startingBatch, setStartingBatch] = useState<number | null>(null);
+  const [startingAllBatches, setStartingAllBatches] = useState(false);
+  const { agentMap } = useAgents(); // Use agents from context
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  
+  // State for expandable batches and lazy loading
+  const [expandedBatches, setExpandedBatches] = useState<Set<number>>(new Set());
+  const [batchContacts, setBatchContacts] = useState<Record<number, Contact[]>>({});
+  const [contactLogs, setContactLogs] = useState<Record<number, CallLog[]>>({});
+  const [loadingContacts, setLoadingContacts] = useState<Record<number, boolean>>({});
+  const [expandedContacts, setExpandedContacts] = useState<Set<number>>(new Set());
 
   useEffect(() => {
     if (id) {
@@ -65,12 +107,177 @@ export default function CampaignDetailsPage() {
       setCampaign(data.campaign);
       setContacts(data.contacts || []);
       setCallLogs(data.callLogs || []);
+      
+      // Load batches
+      try {
+        const batchesData = await api.getBatches(parseInt(id));
+        setBatches(batchesData.batches || []);
+      } catch (err) {
+        console.error('Failed to load batches:', err);
+        setBatches([]);
+      }
+
+      // Agent name is loaded from context, no need to fetch here
     } catch (err: any) {
       setError(err.message || 'Failed to load campaign');
     } finally {
       setLoading(false);
     }
   };
+
+  const handleStartBatch = async (batchId: number) => {
+    setStartingBatch(batchId);
+    try {
+      const result = await api.startBatch(batchId);
+      if (result.success) {
+        // Reload campaign details to get updated batch status
+        await loadCampaignDetails();
+      } else {
+        setError(result.message || 'Failed to start batch');
+      }
+    } catch (err: any) {
+      setError(err.message || 'Failed to start batch');
+    } finally {
+      setStartingBatch(null);
+    }
+  };
+
+  const handleStartAllBatches = async () => {
+    if (!id) return;
+    setStartingAllBatches(true);
+    try {
+      const result = await api.startAllBatches(parseInt(id));
+      if (result.success) {
+        // Reload campaign details to get updated batch status
+        await loadCampaignDetails();
+      } else {
+        setError(result.message || 'Failed to start all batches');
+      }
+    } catch (err: any) {
+      setError(err.message || 'Failed to start all batches');
+    } finally {
+      setStartingAllBatches(false);
+    }
+  };
+
+  const handleDeleteCampaign = async () => {
+    if (!id) return;
+    setIsDeleting(true);
+    try {
+      await api.deleteCampaign(parseInt(id));
+      // Redirect to campaigns list after successful deletion
+      navigate('/campaigns');
+    } catch (err: any) {
+      setError(err.message || 'Failed to delete campaign');
+      setIsDeleting(false);
+      setShowDeleteModal(false);
+    }
+  };
+
+  // Load contacts for a batch (lazy loading)
+  const loadBatchContacts = async (batchId: number) => {
+    if (batchContacts[batchId]) return; // Already loaded
+    
+    setLoadingContacts(prev => ({ ...prev, [batchId]: true }));
+    try {
+      const data = await api.getBatchContacts(batchId);
+      setBatchContacts(prev => ({ ...prev, [batchId]: data.contacts || [] }));
+    } catch (err: any) {
+      console.error('Failed to load batch contacts:', err);
+      setBatchContacts(prev => ({ ...prev, [batchId]: [] }));
+    } finally {
+      setLoadingContacts(prev => ({ ...prev, [batchId]: false }));
+    }
+  };
+
+  // Load call logs for a contact (lazy loading)
+  const loadContactLogs = async (contactId: number) => {
+    if (contactLogs[contactId]) return; // Already loaded
+    
+    try {
+      const data = await api.getContactLogs(contactId);
+      setContactLogs(prev => ({ ...prev, [contactId]: data.callLogs || [] }));
+    } catch (err: any) {
+      console.error('Failed to load contact logs:', err);
+      setContactLogs(prev => ({ ...prev, [contactId]: [] }));
+    }
+  };
+
+  // Toggle batch expansion
+  const toggleBatch = async (batchId: number) => {
+    const newExpanded = new Set(expandedBatches);
+    if (newExpanded.has(batchId)) {
+      newExpanded.delete(batchId);
+    } else {
+      newExpanded.add(batchId);
+      // Load contacts when expanding
+      await loadBatchContacts(batchId);
+    }
+    setExpandedBatches(newExpanded);
+  };
+
+  // Toggle contact expansion
+  const toggleContact = async (contactId: number) => {
+    const newExpanded = new Set(expandedContacts);
+    if (newExpanded.has(contactId)) {
+      newExpanded.delete(contactId);
+    } else {
+      newExpanded.add(contactId);
+      // Load logs when expanding
+      await loadContactLogs(contactId);
+    }
+    setExpandedContacts(newExpanded);
+  };
+
+  // Polling: Check if any batch is running or completing
+  const hasRunningBatches = batches.some(b => b.status === 'running');
+  const hasCompletingBatches = batches.some(b => 
+    b.status === 'completed' || b.status === 'partially_completed'
+  );
+
+  // Poll batches when any are running or completing (to update campaign status)
+  useCampaignBatchesPolling({
+    campaignId: id ? parseInt(id) : null,
+    enabled: (hasRunningBatches || hasCompletingBatches) && activeTab === 'batches',
+    interval: 5000,
+    onUpdate: async (data) => {
+      if (data.batches) {
+        setBatches(data.batches);
+        // Also reload campaign data to get updated status
+        if (id) {
+          try {
+            const campaignData = await api.getCampaign(id);
+            setCampaign(campaignData.campaign);
+          } catch (err) {
+            console.error('Failed to reload campaign:', err);
+          }
+        }
+      }
+    },
+  });
+
+  // Poll contacts for expanded running batches
+  useEffect(() => {
+    if (!hasRunningBatches || expandedBatches.size === 0) return;
+
+    const pollContacts = async () => {
+      for (const batchId of expandedBatches) {
+        const batch = batches.find(b => b.id === batchId);
+        if (batch && batch.status === 'running') {
+          try {
+            const data = await api.getBatchContacts(batchId);
+            setBatchContacts(prev => ({ ...prev, [batchId]: data.contacts || [] }));
+          } catch (err) {
+            console.error('Failed to poll batch contacts:', err);
+          }
+        }
+      }
+    };
+
+    pollContacts(); // Initial poll
+    const interval = setInterval(pollContacts, 5000);
+    return () => clearInterval(interval);
+  }, [expandedBatches, hasRunningBatches, batches]);
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -91,13 +298,39 @@ export default function CampaignDetailsPage() {
     switch (status) {
       case 'completed':
       case 'connected':
+      case 'finished':
         return 'bg-green-100 text-green-800';
       case 'failed':
         return 'bg-red-100 text-red-800';
       case 'in_progress':
         return 'bg-blue-100 text-blue-800';
+      case 'queued_in_dasha':
+        return 'bg-purple-100 text-purple-800';
+      case 'added_in_queue':
+        return 'bg-yellow-100 text-yellow-800';
+      case 'voicemail':
+        return 'bg-orange-100 text-orange-800';
+      case 'unavailable':
+        return 'bg-gray-100 text-gray-800';
       case 'pending':
         return 'bg-yellow-100 text-yellow-800';
+      default:
+        return 'bg-gray-100 text-gray-800';
+    }
+  };
+
+  const getBatchStatusColor = (status: string) => {
+    switch (status) {
+      case 'completed':
+        return 'bg-green-100 text-green-800';
+      case 'running':
+        return 'bg-blue-100 text-blue-800';
+      case 'failed':
+        return 'bg-red-100 text-red-800';
+      case 'partially_completed':
+        return 'bg-yellow-100 text-yellow-800';
+      case 'not_started':
+        return 'bg-gray-100 text-gray-800';
       default:
         return 'bg-gray-100 text-gray-800';
     }
@@ -118,10 +351,14 @@ export default function CampaignDetailsPage() {
     return (
       <div className="min-h-screen bg-gray-50 py-6 px-4 sm:px-6 lg:px-12">
         <div className="max-w-[95%] mx-auto">
-          <div className="bg-white shadow-lg rounded-lg p-8">
-            <div className="flex items-center justify-center space-x-3">
-              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-600"></div>
-              <p className="text-gray-600 text-lg">Loading campaign details...</p>
+          <div className="bg-white shadow-lg rounded-lg overflow-hidden">
+            <div className="px-10 py-8 border-b border-gray-200">
+              <div className="mb-6">
+                <div className="animate-pulse bg-gray-200 rounded h-6 w-48 mb-4"></div>
+              </div>
+            </div>
+            <div className="px-10 py-8">
+              <CampaignDetailsSkeleton />
             </div>
           </div>
         </div>
@@ -167,14 +404,18 @@ export default function CampaignDetailsPage() {
               Back to Campaigns
             </button>
             <div className="flex items-center justify-between">
-              <div>
+              <div className="flex-1">
                 <h1 className="text-3xl font-bold text-gray-900 mb-4">{campaign.name}</h1>
-                <div className="flex items-center space-x-6 text-sm text-gray-600">
+                <div className="flex items-center space-x-6 text-sm text-gray-600 mb-4">
                   <span className="flex items-center">
                     <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V8a2 2 0 00-2-2h-5m-4 0V5a2 2 0 114 0v1m-4 0a2 2 0 104 0m-5 8a2 2 0 100-4 2 2 0 000 4zm0 0c1.306 0 2.417.835 2.83 2M9 14a3.001 3.001 0 00-2.83 2M15 11h3m-3 4h2" />
                     </svg>
-                    Agent ID: <span className="font-mono ml-1">{campaign.dasha_agent_id}</span>
+                    Agent: {agentMap[campaign.dasha_agent_id] ? (
+                      <span>{agentMap[campaign.dasha_agent_id]} <span className="font-mono text-gray-500">({campaign.dasha_agent_id})</span></span>
+                    ) : (
+                      <span className="font-mono">{campaign.dasha_agent_id}</span>
+                    )}
                   </span>
                   <span className="flex items-center">
                     <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -183,10 +424,54 @@ export default function CampaignDetailsPage() {
                     Created: {formatDate(campaign.created_at)}
                   </span>
                 </div>
+                <div className="flex items-center space-x-3 mt-2">
+                  <button
+                    onClick={() => api.exportCampaignAnalytics(parseInt(id!), 'csv')}
+                    disabled={campaign.status !== 'completed'}
+                    title={campaign.status !== 'completed' ? 'Download available after campaign is completed' : 'Export campaign analytics as CSV'}
+                    className="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-white"
+                  >
+                    <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                    </svg>
+                    Export CSV
+                  </button>
+                  <button
+                    onClick={() => api.exportCampaignAnalytics(parseInt(id!), 'json')}
+                    disabled={campaign.status !== 'completed'}
+                    title={campaign.status !== 'completed' ? 'Download available after campaign is completed' : 'Export campaign analytics as JSON'}
+                    className="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-white"
+                  >
+                    <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                    </svg>
+                    Export JSON
+                  </button>
+                </div>
               </div>
-              <span className={`px-4 py-2 inline-flex text-sm leading-5 font-semibold rounded-full ${getStatusColor(campaign.status)}`}>
-                {campaign.status.charAt(0).toUpperCase() + campaign.status.slice(1)}
-              </span>
+              <div className="flex items-center space-x-4">
+                <span className={`px-4 py-2 inline-flex text-sm leading-5 font-semibold rounded-full ${getStatusColor(campaign.status)}`}>
+                  {campaign.status.charAt(0).toUpperCase() + campaign.status.slice(1)}
+                </span>
+                {batches.length > 0 && batches.some(b => b.status === 'not_started') && (
+                  <button
+                    onClick={handleStartAllBatches}
+                    disabled={startingAllBatches}
+                    className="px-4 py-2 text-sm font-medium text-white bg-blue-600 border border-transparent rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:bg-blue-400 disabled:cursor-not-allowed transition-colors duration-200"
+                  >
+                    {startingAllBatches ? 'Starting...' : 'Start All Batches'}
+                  </button>
+                )}
+                <button
+                  onClick={() => setShowDeleteModal(true)}
+                  className="px-4 py-2 text-sm font-medium text-white bg-red-600 border border-transparent rounded-lg hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500 transition-colors duration-200"
+                >
+                  <svg className="w-4 h-4 inline mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                  </svg>
+                  Delete Campaign
+                </button>
+              </div>
             </div>
           </div>
 
@@ -216,14 +501,14 @@ export default function CampaignDetailsPage() {
           <div className="border-b border-gray-200 mb-8">
             <nav className="-mb-px flex space-x-10">
               <button
-                onClick={() => setActiveTab('logs')}
+                onClick={() => setActiveTab('batches')}
                 className={`${
-                  activeTab === 'logs'
+                  activeTab === 'batches'
                     ? 'border-gray-900 text-gray-900 font-semibold'
                     : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
                 } whitespace-nowrap py-5 px-1 border-b-2 font-medium text-sm transition-colors duration-200`}
               >
-                Call Logs ({callLogs.length})
+                Batches ({batches.length})
               </button>
               <button
                 onClick={() => setActiveTab('contacts')}
@@ -234,6 +519,16 @@ export default function CampaignDetailsPage() {
                 } whitespace-nowrap py-5 px-1 border-b-2 font-medium text-sm transition-colors duration-200`}
               >
                 Contacts ({contacts.length})
+              </button>
+              <button
+                onClick={() => setActiveTab('logs')}
+                className={`${
+                  activeTab === 'logs'
+                    ? 'border-gray-900 text-gray-900 font-semibold'
+                    : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+                } whitespace-nowrap py-5 px-1 border-b-2 font-medium text-sm transition-colors duration-200`}
+              >
+                Call Logs ({callLogs.length})
               </button>
             </nav>
           </div>
@@ -301,6 +596,284 @@ export default function CampaignDetailsPage() {
             </div>
           )}
 
+          {/* Batches Tab */}
+          {activeTab === 'batches' && (
+            <div>
+              {batches.length === 0 ? (
+                <div className="text-center py-12">
+                  <svg className="mx-auto h-12 w-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+                  </svg>
+                  <p className="mt-4 text-gray-500 text-lg font-medium">No batches found</p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {batches.map((batch) => {
+                    const progress = batch.total_leads > 0 
+                      ? Math.round((batch.processed_leads / batch.total_leads) * 100) 
+                      : 0;
+                    const isExpanded = expandedBatches.has(batch.id);
+                    const batchContactsList = batchContacts[batch.id] || [];
+                    const isLoadingContacts = loadingContacts[batch.id];
+
+                    return (
+                      <div key={batch.id} className="border border-gray-200 rounded-lg overflow-hidden">
+                        {/* Batch Header - Always Visible */}
+                        <div 
+                          className="bg-white hover:bg-gray-50 transition-colors duration-150 cursor-pointer"
+                          onClick={() => toggleBatch(batch.id)}
+                        >
+                          <div className="px-6 py-4 flex items-center justify-between">
+                            <div className="flex items-center space-x-4 flex-1">
+                              <button className="text-gray-400 hover:text-gray-600 transition-colors">
+                                {isExpanded ? (
+                                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                                  </svg>
+                                ) : (
+                                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                                  </svg>
+                                )}
+                              </button>
+                              <div className="flex-1">
+                                <div className="flex items-center space-x-4">
+                                  <span className="text-sm font-semibold text-gray-900">Batch {batch.batch_number}</span>
+                                  <span className={`px-3 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${getBatchStatusColor(batch.status)}`}>
+                                    {batch.status.replace('_', ' ').replace(/\b\w/g, l => l.toUpperCase())}
+                                  </span>
+                                  <div className="flex items-center flex-1 max-w-md">
+                                    <div className="w-full bg-gray-200 rounded-full h-2.5 mr-3">
+                                      <div
+                                        className={`h-2.5 rounded-full transition-all duration-300 ${
+                                          batch.status === 'completed'
+                                            ? 'bg-green-600'
+                                            : batch.status === 'failed'
+                                            ? 'bg-red-600'
+                                            : 'bg-blue-600'
+                                        }`}
+                                        style={{ width: `${progress}%` }}
+                                      ></div>
+                                    </div>
+                                    <span className="text-sm text-gray-600 min-w-[80px]">
+                                      {batch.processed_leads}/{batch.total_leads} ({progress}%)
+                                    </span>
+                                  </div>
+                                </div>
+                                <div className="flex items-center space-x-6 mt-2 text-xs text-gray-500">
+                                  <span>Created: {formatDate(batch.created_at)}</span>
+                                  {batch.started_at && <span>Started: {formatDate(batch.started_at)}</span>}
+                                  {batch.completed_at && <span>Completed: {formatDate(batch.completed_at)}</span>}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex items-center space-x-3">
+                              {batch.status === 'not_started' && (
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleStartBatch(batch.id);
+                                  }}
+                                  disabled={startingBatch === batch.id || startingAllBatches}
+                                  className="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-blue-600 border border-transparent rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:bg-blue-400 disabled:cursor-not-allowed transition-colors duration-200"
+                                >
+                                  {startingBatch === batch.id ? 'Starting...' : 'Start Batch'}
+                                </button>
+                              )}
+                              {(batch.status === 'completed' || batch.status === 'partially_completed') && (
+                                <>
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      api.exportBatchAnalytics(batch.id, 'csv');
+                                    }}
+                                    title="Export batch analytics as CSV"
+                                    className="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors duration-200"
+                                  >
+                                    <svg className="w-3.5 h-3.5 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                                    </svg>
+                                    CSV
+                                  </button>
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      api.exportBatchAnalytics(batch.id, 'json');
+                                    }}
+                                    title="Export batch analytics as JSON"
+                                    className="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors duration-200"
+                                  >
+                                    <svg className="w-3.5 h-3.5 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                                    </svg>
+                                    JSON
+                                  </button>
+                                </>
+                              )}
+                              {(batch.status !== 'completed' && batch.status !== 'partially_completed' && batch.status !== 'not_started') && (
+                                <>
+                                  <button
+                                    disabled
+                                    title="Download available after batch is completed"
+                                    className="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-400 bg-gray-100 border border-gray-300 rounded-lg opacity-50 cursor-not-allowed"
+                                  >
+                                    <svg className="w-3.5 h-3.5 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                                    </svg>
+                                    CSV
+                                  </button>
+                                  <button
+                                    disabled
+                                    title="Download available after batch is completed"
+                                    className="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-400 bg-gray-100 border border-gray-300 rounded-lg opacity-50 cursor-not-allowed"
+                                  >
+                                    <svg className="w-3.5 h-3.5 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                                    </svg>
+                                    JSON
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Expanded Content - Contacts */}
+                        {isExpanded && (
+                          <div className="border-t border-gray-200 bg-gray-50">
+                            {isLoadingContacts ? (
+                              <div className="px-6 py-4">
+                                <div className="animate-pulse bg-gray-200 rounded h-4 w-32 mb-4"></div>
+                                <BatchContactsSkeleton />
+                              </div>
+                            ) : batchContactsList.length === 0 ? (
+                              <div className="px-6 py-8 text-center text-sm text-gray-500">
+                                No contacts found in this batch
+                              </div>
+                            ) : (
+                              <div className="px-6 py-4">
+                                <h3 className="text-sm font-semibold text-gray-700 mb-4">Contacts ({batchContactsList.length})</h3>
+                                <div className="space-y-2">
+                                  {batchContactsList.map((contact) => {
+                                    const isContactExpanded = expandedContacts.has(contact.id);
+                                    const contactLogsList = contactLogs[contact.id] || [];
+
+                                    return (
+                                      <div key={contact.id} className="bg-white border border-gray-200 rounded-lg overflow-hidden">
+                                        {/* Contact Header */}
+                                        <div 
+                                          className="px-4 py-3 flex items-center justify-between hover:bg-gray-50 cursor-pointer transition-colors"
+                                          onClick={() => toggleContact(contact.id)}
+                                        >
+                                          <div className="flex items-center space-x-3 flex-1">
+                                            <button className="text-gray-400 hover:text-gray-600">
+                                              {isContactExpanded ? (
+                                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                                                </svg>
+                                              ) : (
+                                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                                                </svg>
+                                              )}
+                                            </button>
+                                            <div className="flex-1">
+                                              <div className="flex items-center space-x-3">
+                                                <span className="text-sm font-medium text-gray-900">
+                                                  {contact.name || <span className="text-gray-400 italic">No name</span>}
+                                                </span>
+                                                <span className="text-sm text-gray-600 font-mono">{contact.phone}</span>
+                                                <span className={`px-2 py-0.5 inline-flex text-xs leading-4 font-semibold rounded-full ${getCallStatusColor(contact.call_status)}`}>
+                                                  {contact.call_status.replace('_', ' ')}
+                                                </span>
+                                                {contact.retry_count > 0 && (
+                                                  <span className="text-xs text-gray-500">Retries: {contact.retry_count}</span>
+                                                )}
+                                              </div>
+                                              {contact.last_attempt_at && (
+                                                <div className="text-xs text-gray-500 mt-1">
+                                                  Last attempt: {formatDate(contact.last_attempt_at)}
+                                                </div>
+                                              )}
+                                            </div>
+                                          </div>
+                                        </div>
+
+                                        {/* Contact Call Logs */}
+                                        {isContactExpanded && (
+                                          <div className="border-t border-gray-200 bg-gray-50 px-4 py-3">
+                                            {contactLogsList.length === 0 ? (
+                                              <p className="text-xs text-gray-500">No call logs yet</p>
+                                            ) : (
+                                              <div className="space-y-2">
+                                                <h4 className="text-xs font-semibold text-gray-700 mb-2">Call Logs ({contactLogsList.length})</h4>
+                                                {contactLogsList.map((log) => (
+                                                  <div key={log.id} className="bg-white border border-gray-200 rounded p-3 text-xs">
+                                                    <div className="flex items-center justify-between mb-2">
+                                                      <span className={`px-2 py-0.5 inline-flex text-xs font-semibold rounded-full ${getCallStatusColor(contact.call_status || log.status)}`}>
+                                                        {(contact.call_status || log.status).replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}
+                                                      </span>
+                                                      <span className="text-gray-500">{formatDate(log.timestamp)}</span>
+                                                    </div>
+                                                    <div className="space-y-1 text-gray-600">
+                                                      {log.duration_seconds > 0 && (
+                                                        <div>Duration: {formatDuration(log.duration_seconds)}</div>
+                                                      )}
+                                                      {log.error_message && (
+                                                        <div className="text-red-600">Error: {log.error_message}</div>
+                                                      )}
+                                                      {log.transcript_available && log.transcript && (
+                                                        <div className="mt-2">
+                                                          <div className="font-semibold mb-1">Transcript:</div>
+                                                          <div className="bg-gray-50 p-2 rounded text-xs whitespace-pre-wrap max-h-32 overflow-y-auto">
+                                                            {log.transcript}
+                                                          </div>
+                                                        </div>
+                                                      )}
+                                                      <div className="flex items-center space-x-2 mt-2">
+                                                        {log.inspector_url && (
+                                                          <a
+                                                            href={log.inspector_url}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            className="inline-flex items-center px-2 py-1 text-xs font-medium text-gray-700 bg-gray-100 border border-gray-300 rounded hover:bg-gray-200"
+                                                          >
+                                                            Inspector
+                                                          </a>
+                                                        )}
+                                                        {log.recording_url && (
+                                                          <audio
+                                                            controls
+                                                            className="h-7 max-w-[200px] rounded"
+                                                            src={log.recording_url}
+                                                          >
+                                                            Your browser does not support the audio element.
+                                                          </audio>
+                                                        )}
+                                                      </div>
+                                                    </div>
+                                                  </div>
+                                                ))}
+                                              </div>
+                                            )}
+                                          </div>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Call Logs Tab */}
           {activeTab === 'logs' && (
             <div>
@@ -317,7 +890,16 @@ export default function CampaignDetailsPage() {
                     <thead className="bg-gray-50">
                       <tr>
                         <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
-                          Timestamp
+                          Started
+                        </th>
+                        <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                          Finished
+                        </th>
+                        <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                          Phone
+                        </th>
+                        <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                          Batch
                         </th>
                         <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                           Status
@@ -336,12 +918,27 @@ export default function CampaignDetailsPage() {
                     <tbody className="bg-white divide-y divide-gray-200">
                       {callLogs.map((log) => (
                         <tr key={log.id} className="hover:bg-gray-50 transition-colors duration-150">
-                          <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                            {formatDate(log.timestamp)}
+                          <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
+                            {log.started_at ? formatDate(log.started_at) : <span className="text-gray-400">-</span>}
+                          </td>
+                          <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
+                            {log.finished_at ? formatDate(log.finished_at) : <span className="text-gray-400">-</span>}
+                          </td>
+                          <td className="px-6 py-4 whitespace-nowrap text-sm font-mono text-gray-600">
+                            {log.contact?.phone || <span className="text-gray-400">-</span>}
+                          </td>
+                          <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
+                            {log.contact?.batch?.batch_number ? (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-800">
+                                Batch {log.contact.batch.batch_number}
+                              </span>
+                            ) : (
+                              <span className="text-gray-400">-</span>
+                            )}
                           </td>
                           <td className="px-6 py-4 whitespace-nowrap">
-                            <span className={`px-3 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${getCallStatusColor(log.status)}`}>
-                              {log.status.charAt(0).toUpperCase() + log.status.slice(1)}
+                            <span className={`px-3 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${getCallStatusColor(log.contact?.call_status || log.status)}`}>
+                              {(log.contact?.call_status || log.status).replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}
                             </span>
                           </td>
                           <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
@@ -372,6 +969,16 @@ export default function CampaignDetailsPage() {
                               )}
                               {log.recording_url && (
                                 <div className="flex items-center space-x-2">
+                                  <a
+                                    href={log.recording_url}
+                                    download
+                                    className="inline-flex items-center px-2 py-1 text-xs font-medium text-gray-700 bg-gray-100 border border-gray-300 rounded hover:bg-gray-200"
+                                    title="Download recording"
+                                  >
+                                    <svg className="w-4 h-4 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                                    </svg>
+                                  </a>
                                   <audio
                                     controls
                                     className="h-9 max-w-[220px] rounded-lg"
@@ -397,6 +1004,15 @@ export default function CampaignDetailsPage() {
           </div>
         </div>
       </div>
+
+      {/* Delete Campaign Modal */}
+      <DeleteCampaignModal
+        isOpen={showDeleteModal}
+        campaignName={campaign?.name || ''}
+        onClose={() => setShowDeleteModal(false)}
+        onConfirm={handleDeleteCampaign}
+        isDeleting={isDeleting}
+      />
     </div>
   );
 }

@@ -7,7 +7,7 @@ import { Request, Response } from 'express';
 import multer from 'multer';
 import { startBulkCampaign, startSingleCall } from './campaignService';
 import { createCampaignOnly } from './campaignCreateService';
-import { startCampaign } from './campaignStartService';
+import { startBatch, startAllBatches } from './batchStartService';
 import { deleteCampaign } from '../../database/callLogRepository';
 import { logger } from '../config/logger';
 
@@ -82,9 +82,13 @@ export const createCampaign = [
       const csvFile = req.file;
       const leadsArray = leads ? JSON.parse(leads) : undefined;
 
+      // Get batch size from request (optional, defaults to 200)
+      const batchSize = req.body.batchSize ? parseInt(req.body.batchSize) : undefined;
+
       const request = {
         name,
         agentId,
+        batchSize, // User-selected batch size during upload
         csvData: csvFile?.buffer,
         leads: leadsArray,
       };
@@ -109,16 +113,14 @@ export const createCampaign = [
 
 /**
  * POST /api/campaigns/:campaignId/start
- * Start calls for an existing campaign
+ * Start all batches for a campaign (legacy endpoint - use batch endpoints instead)
  */
 export const startCampaignRoute = async (req: Request, res: Response) => {
   try {
     const campaignId = parseInt(req.params.campaignId);
 
-    // Validation handled by middleware now
-    // if (isNaN(campaignId)) { ... }
-
-    const result = await startCampaign(campaignId);
+    // Use new batch start service
+    const result = await startAllBatches(campaignId);
 
     if (result.success) {
       res.status(200).json(result);
@@ -127,6 +129,70 @@ export const startCampaignRoute = async (req: Request, res: Response) => {
     }
   } catch (error: any) {
     logger.error('Error in startCampaign:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Internal server error',
+      error: error.message,
+    });
+  }
+};
+
+/**
+ * POST /api/batches/:batchId/start
+ * Start a single batch
+ */
+export const startBatchRoute = async (req: Request, res: Response) => {
+  try {
+    const batchId = parseInt(req.params.batchId);
+
+    if (isNaN(batchId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid batch ID',
+      });
+    }
+
+    const result = await startBatch(batchId);
+
+    if (result.success) {
+      res.status(200).json(result);
+    } else {
+      res.status(400).json(result);
+    }
+  } catch (error: any) {
+    logger.error('Error in startBatch:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Internal server error',
+      error: error.message,
+    });
+  }
+};
+
+/**
+ * POST /api/campaigns/:campaignId/batches/start-all
+ * Start all batches for a campaign
+ */
+export const startAllBatchesRoute = async (req: Request, res: Response) => {
+  try {
+    const campaignId = parseInt(req.params.campaignId);
+
+    if (isNaN(campaignId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid campaign ID',
+      });
+    }
+
+    const result = await startAllBatches(campaignId);
+
+    if (result.success) {
+      res.status(200).json(result);
+    } else {
+      res.status(400).json(result);
+    }
+  } catch (error: any) {
+    logger.error('Error in startAllBatches:', error);
     res.status(500).json({
       success: false,
       message: 'Internal server error',

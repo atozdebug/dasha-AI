@@ -17,15 +17,18 @@ model User {
 }
 
 model Campaign {
-  id              Int               @id @default(autoincrement())
-  name            String
-  dasha_agent_id  String
-  status          String            @default("pending") // Using String for flexibility, validated by Zod/Enums in app
-  total_contacts  Int               @default(0)
-  completed_calls Int               @default(0)
-  created_at      DateTime          @default(now())
-  contacts        CampaignContact[]
-  callLogs        CampaignCallLog[]
+  id                      Int               @id @default(autoincrement())
+  name                    String
+  dasha_agent_id          String
+  status                  String            @default("pending") // Using String for flexibility, validated by Zod/Enums in app
+  total_contacts          Int               @default(0)
+  completed_calls         Int               @default(0)
+  batch_size              Int?              // User-configurable batch size
+  simultaneous_call_limit Int?              // User-configurable simultaneous call limit
+  created_at              DateTime          @default(now())
+  contacts                CampaignContact[]
+  callLogs                CampaignCallLog[]
+  batches                 Batch[]
 
   @@map("campaigns")
 }
@@ -33,34 +36,59 @@ model Campaign {
 model CampaignContact {
   id              Int               @id @default(autoincrement())
   campaign_id     Int
+  batch_id        Int?              // Link to batch
   name            String?
   phone           String
   metadata        String? // JSON stored as string
-  call_status     String            @default("pending")
+  call_status     String            @default("added_in_queue")
   retry_count     Int               @default(0)
   last_attempt_at DateTime?
   campaign        Campaign          @relation(fields: [campaign_id], references: [id], onDelete: Cascade)
+  batch           Batch?            @relation(fields: [batch_id], references: [id], onDelete: SetNull)
   callLogs        CampaignCallLog[]
 
   @@index([campaign_id])
+  @@index([batch_id])
   @@index([phone])
   @@index([call_status])
   @@map("campaign_contacts")
 }
 
+model Batch {
+  id              Int               @id @default(autoincrement())
+  campaign_id     Int
+  batch_number    Int
+  status          String            @default("not_started") // not_started, running, completed, failed, partially_completed
+  total_leads     Int
+  processed_leads Int               @default(0)
+  created_at      DateTime          @default(now())
+  started_at      DateTime?
+  completed_at    DateTime?
+  campaign        Campaign          @relation(fields: [campaign_id], references: [id], onDelete: Cascade)
+  contacts        CampaignContact[]
+
+  @@map("batches")
+  @@index([campaign_id])
+  @@index([status])
+}
+
 model CampaignCallLog {
-  id               Int             @id @default(autoincrement())
-  campaign_id      Int
-  contact_id       Int
-  call_id          String?
-  status           String // initiated, connected, failed
-  timestamp        DateTime        @default(now())
-  duration_seconds Int             @default(0)
-  error_message    String?
-  inspector_url    String?
-  recording_url    String?
-  campaign         Campaign        @relation(fields: [campaign_id], references: [id], onDelete: Cascade)
-  contact          CampaignContact @relation(fields: [contact_id], references: [id], onDelete: Cascade)
+  id                   Int             @id @default(autoincrement())
+  campaign_id          Int
+  contact_id           Int
+  call_id              String?
+  status               String // initiated, connected, failed
+  timestamp            DateTime        @default(now())
+  started_at           DateTime?       // When call actually started (from webhook)
+  finished_at          DateTime?       // When call finished (from webhook)
+  duration_seconds     Int             @default(0)
+  error_message        String?
+  inspector_url        String?
+  recording_url        String?
+  transcript           String?         // Call transcript (TEXT field)
+  transcript_available Boolean         @default(false)
+  campaign             Campaign        @relation(fields: [campaign_id], references: [id], onDelete: Cascade)
+  contact              CampaignContact @relation(fields: [contact_id], references: [id], onDelete: Cascade)
 
   @@index([campaign_id])
   @@index([contact_id])

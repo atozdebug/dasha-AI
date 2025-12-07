@@ -6,7 +6,9 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import FileUpload from '../components/FileUpload';
+import CSVFormatGuide from '../components/CSVFormatGuide';
 import { api } from '../api';
+import { useAgents } from '../context/AgentsContext';
 
 interface Agent {
   id: string;
@@ -17,42 +19,25 @@ interface Agent {
 export default function CreateCampaignPage() {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
-  const [agents, setAgents] = useState<Agent[]>([]);
-  const [loadingAgents, setLoadingAgents] = useState(true);
+  const { agents, isLoading: loadingAgents, error: agentsError } = useAgents(); // Use agents from context
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
   const [formData, setFormData] = useState({
     name: '',
     agentId: '',
+    batchSize: 200,
   });
   const [csvFile, setCsvFile] = useState<File | null>(null);
 
-  // Load agents on mount
+  // Show agents error if available
   useEffect(() => {
-    loadAgents();
-  }, []);
-
-  const loadAgents = async () => {
-    setLoadingAgents(true);
-    setError(null); // Clear previous errors
-    try {
-      const data = await api.getAgents();
-      if (data.agents && Array.isArray(data.agents)) {
-        setAgents(data.agents);
-      } else {
-        setAgents([]);
-        setError('No agents found. Please check your Dasha API key and ensure you have agents created in your Dasha account.');
-      }
-    } catch (err: any) {
-      console.error('Error loading agents:', err);
-      const errorMessage = err.message || 'Failed to load agents';
-      setError(errorMessage);
-      setAgents([]);
-    } finally {
-      setLoadingAgents(false);
+    if (agentsError) {
+      setError(agentsError);
+    } else if (agents.length === 0 && !loadingAgents) {
+      setError('No agents found. Please check your Dasha API key and ensure you have agents created in your Dasha account.');
     }
-  };
+  }, [agentsError, agents, loadingAgents]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -76,6 +61,7 @@ export default function CreateCampaignPage() {
       const formDataToSend = new FormData();
       formDataToSend.append('name', formData.name);
       formDataToSend.append('agentId', formData.agentId);
+      formDataToSend.append('batchSize', formData.batchSize.toString());
       formDataToSend.append('csv', csvFile);
 
       const data = await api.createCampaign(formDataToSend);
@@ -158,6 +144,26 @@ export default function CreateCampaignPage() {
               )}
             </div>
 
+            {/* Batch Size */}
+            <div>
+              <label htmlFor="batchSize" className="block text-sm font-medium text-gray-700 mb-1">
+                Batch Size <span className="text-gray-500">(optional)</span>
+              </label>
+              <input
+                type="number"
+                id="batchSize"
+                min="1"
+                max="1000"
+                value={formData.batchSize}
+                onChange={(e) => setFormData({ ...formData, batchSize: parseInt(e.target.value) || 200 })}
+                placeholder="200"
+                className="w-full px-4 py-2.5 border border-gray-300 rounded-lg shadow-sm focus:outline-none focus:ring-gray-500 focus:border-gray-500"
+              />
+              <p className="mt-1 text-xs text-gray-500">
+                Number of contacts per batch (default: 200)
+              </p>
+            </div>
+
             {/* CSV Upload */}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
@@ -168,6 +174,7 @@ export default function CreateCampaignPage() {
                 selectedFile={csvFile}
                 loading={loading}
               />
+              <CSVFormatGuide />
             </div>
 
             {/* Error Message */}

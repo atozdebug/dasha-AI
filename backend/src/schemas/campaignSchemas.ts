@@ -42,3 +42,15 @@ export const startCallSchema = z.object({
   }),
 });
 
+export const batchIdSchema = z.object({
+  params: z.object({
+    batchId: z.string().regex(/^\d+$/, 'Batch ID must be a number'),
+  }),
+});
+
+export const contactIdSchema = z.object({
+  params: z.object({
+    contactId: z.string().regex(/^\d+$/, 'Contact ID must be a number'),
+  }),
+});
+
