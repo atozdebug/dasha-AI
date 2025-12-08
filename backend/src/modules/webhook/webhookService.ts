@@ -9,6 +9,50 @@ import {
 import { CampaignStatus, CampaignContactCallStatus, CallLogStatus } from '../../types/enums';
 import { updateBatchStatusIfNeeded } from '../campaign/batchStatusService';
 
+// Derive a user-friendly reason string from webhook fields
+function getReason({
+  serviceStatus,
+  failDetails,
+  finishReason,
+  isUnavailable = false,
+  isVoicemail = false,
+}: {
+  serviceStatus?: string | null;
+  failDetails?: string | null;
+  finishReason?: string | null;
+  isUnavailable?: boolean;
+  isVoicemail?: boolean;
+}): string | null {
+  const fd = failDetails?.toLowerCase() || '';
+  const fr = finishReason?.toLowerCase() || '';
+  const ss = serviceStatus || '';
+
+  if (isVoicemail) return 'Voicemail / IVR';
+
+  // Unavailable reasons
+  if (isUnavailable) {
+    if (ss === 'Busy' || fd.includes('busy') || fd.includes('486')) return 'Busy';
+    if (ss === 'NoAnswer' || fd.includes('no answer') || fd.includes('480')) return 'No answer';
+    if (
+      fd.includes('invalid') ||
+      fd.includes('unreachable') ||
+      fd.includes('wrong number') ||
+      fd.includes('number not in service') ||
+      fd.includes('rejected')
+    ) {
+      return 'Invalid or unreachable number';
+    }
+    return 'Call unavailable';
+  }
+
+  // Failed/system reasons
+  if (ss === 'ConnectionError' && !fd) return 'Connection error';
+  if (ss === 'Failed') return 'Call failed';
+  if (fd) return failDetails!;
+  if (finishReason) return finishReason!;
+  return null;
+}
+
 interface WebhookPayload {
   type?: string;
   status?: string;
@@ -105,15 +149,19 @@ export async function processWebhook(payload: WebhookPayload): Promise<void> {
 /**
  * Handle completed call logic
  * 
- * NOTE: Voicemail detection is experimental and may not work reliably
- * without AMD (Answering Machine Detection) feature enabled in agent config.
- * See VOICEMAIL_DETECTION_NOTES.md for details.
+ * Status detection priority:
+ * 1. IVR/Voicemail (result.status === "IVR")
+ * 2. Unavailable (Busy, NoAnswer, ConnectionError)
+ * 3. Failed (system/telephony errors)
+ * 4. Successful (Finished or Voicemail via postCallAnalysis)
  */
 async function handleCompletedCall(callId: string, payload: WebhookPayload, callLog: any) {
   const durationSeconds = Math.round(payload.durationSeconds || 0);
 
   const finishReason = payload.result?.finishReason || null;
-  const serviceStatus = payload.result?.status || payload.result?.serviceStatus || null;
+  const resultStatus = payload.result?.status || null;
+  const serviceStatus = payload.result?.serviceStatus || null;
+  const failDetails = payload.result?.failDetails || null;
 
   // Log full payload for debugging (helps verify what Dasha actually sends)
   logger.debug(`Webhook payload for callId ${callId}:`, JSON.stringify(payload, null, 2));
@@ -139,14 +187,137 @@ async function handleCompletedCall(callId: string, payload: WebhookPayload, call
     recordingUrl = `https://blackbox.dasha.ai/api/v1/calls/media/${payload.recordId}`;
   }
 
-  // Check if call actually failed (even though status is Completed)
+  // Get contact to find batch_id (used in all branches)
+  const { prisma } = await import('../config/prisma');
+  const contact = await prisma.campaignContact.findUnique({
+    where: { id: callLog.contact_id },
+    select: { batch_id: true },
+  });
+
+  // STEP 1: Check for IVR/Voicemail detection (highest priority)
+  // IVR detection is indicated by result.status === "IVR" or finishReason containing "IVR detected"
+  const isIVRVoicemail =
+    resultStatus === 'IVR' ||
+    (finishReason && (
+      finishReason.toLowerCase().includes('ivr detected') ||
+      finishReason.toLowerCase().includes('ivr')
+    ));
+
+  if (isIVRVoicemail) {
+    // Voicemail detected - call was connected but went to voicemail
+    const reason = getReason({
+      serviceStatus,
+      failDetails,
+      finishReason,
+      isVoicemail: true,
+    });
+
+    await updateCallLogByCallId(callId, {
+      status: CallLogStatus.CONNECTED, // Call was connected, just went to voicemail
+      duration_seconds: durationSeconds,
+      error_message: null, // No error for voicemail outcome
+      inspector_url: payload.inspectorUrl || null,
+      recording_url: recordingUrl,
+      started_at: startedAt,
+      finished_at: finishedAt,
+      transcript: transcript,
+      transcript_available: transcriptAvailable,
+    });
+
+    await updateCampaignContact(callLog.contact_id, {
+      call_status: CampaignContactCallStatus.VOICEMAIL,
+    });
+
+    if (contact?.batch_id) {
+      await updateBatchStatusIfNeeded(contact.batch_id);
+    }
+
+    logger.info(`Call ${callId} completed - IVR/Voicemail detected`, {
+      finishReason,
+      duration: durationSeconds,
+      campaignId: callLog.campaign_id,
+    });
+    return; // Exit early, voicemail handled
+  }
+
+  // STEP 2: Check for unavailable scenarios (Busy, NoAnswer, rejected, invalid number)
+  // These should be marked as UNAVAILABLE, not FAILED
+  // Note: ConnectionError can be either system error (FAILED) or invalid number (UNAVAILABLE)
+  // We check failDetails to distinguish - if it contains invalid/unreachable, it's UNAVAILABLE
+  const isUnavailable =
+    serviceStatus === 'Busy' ||
+    serviceStatus === 'NoAnswer' ||
+    (serviceStatus === 'ConnectionError' && failDetails && (
+      failDetails.toLowerCase().includes('invalid') ||
+      failDetails.toLowerCase().includes('unreachable') ||
+      failDetails.toLowerCase().includes('wrong number')
+    )) ||
+    (failDetails && (
+      failDetails.toLowerCase().includes('busy') ||
+      failDetails.toLowerCase().includes('no answer') ||
+      failDetails.toLowerCase().includes('temporarily unavailable') ||
+      failDetails.toLowerCase().includes('invalid') ||
+      failDetails.toLowerCase().includes('unreachable') ||
+      failDetails.toLowerCase().includes('rejected') ||
+      failDetails.toLowerCase().includes('486') || // Busy here
+      failDetails.toLowerCase().includes('480')    // Temporarily Unavailable
+    ));
+
+  if (isUnavailable) {
+    // Determine proper error message/reason
+    const errorMessage = getReason({
+      serviceStatus,
+      failDetails,
+      finishReason,
+      isUnavailable: true,
+    }) || 'Call unavailable';
+
+    await updateCallLogByCallId(callId, {
+      status: CallLogStatus.FAILED,
+      duration_seconds: durationSeconds,
+      error_message: errorMessage,
+      inspector_url: payload.inspectorUrl || null,
+      recording_url: recordingUrl,
+      started_at: startedAt,
+      finished_at: finishedAt,
+      transcript: transcript,
+      transcript_available: transcriptAvailable,
+    });
+
+    await updateCampaignContact(callLog.contact_id, {
+      call_status: CampaignContactCallStatus.UNAVAILABLE,
+    });
+
+    if (contact?.batch_id) {
+      await updateBatchStatusIfNeeded(contact.batch_id);
+    }
+
+    logger.info(`Call ${callId} completed but unavailable`, {
+      error: errorMessage,
+      serviceStatus,
+      duration: durationSeconds,
+      campaignId: callLog.campaign_id,
+    });
+    return; // Exit early, unavailable handled
+  }
+
+  // STEP 3: Check if call actually failed (system/telephony errors)
+  // Only mark as FAILED if it's a real system/telephony error, not unavailable scenarios
+  // ConnectionError without invalid/unreachable indicators is treated as system error
   const isActuallyFailed =
+    resultStatus === 'Failed' ||
     serviceStatus === 'Failed' ||
+    (serviceStatus === 'ConnectionError' && !isUnavailable) || // ConnectionError that's not unavailable = system error
     (finishReason && finishReason.toLowerCase().includes('fail')) ||
-    payload.result?.failDetails != null;
+    (failDetails && !isUnavailable); // Only if not already marked as unavailable
 
   if (isActuallyFailed) {
-    const errorMessage = finishReason || payload.result?.failDetails || 'Call completed with failure';
+    // Determine proper error message/reason
+    const errorMessage = getReason({
+      serviceStatus,
+      failDetails,
+      finishReason,
+    }) || 'Call completed with failure';
 
     await updateCallLogByCallId(callId, {
       status: CallLogStatus.FAILED,
@@ -164,113 +335,119 @@ async function handleCompletedCall(callId: string, payload: WebhookPayload, call
       call_status: CampaignContactCallStatus.FAILED,
     });
 
+    if (contact?.batch_id) {
+      await updateBatchStatusIfNeeded(contact.batch_id);
+    }
+
     logger.info(`Call ${callId} completed but failed`, {
       error: errorMessage,
       duration: durationSeconds,
       campaignId: callLog.campaign_id,
     });
-  } else {
-    // Check for voicemail detection
-    // NOTE: Dasha doesn't provide explicit voicemail status in standard webhooks
-    // Voicemail detection requires AMD (Answering Machine Detection) feature
-    // which must be configured in the agent DSL file (asyncamd.dsl)
-    // Results may come through postCallAnalysis if AMD is enabled
+    return; // Exit early, failure handled
+  }
 
-    let isVoicemail = false;
+  // STEP 4: Successful call completion (no voicemail, no failures)
+  // Check for voicemail detection via postCallAnalysis (legacy method)
+  let isVoicemail = false;
 
-    // Method 1: Check postCallAnalysis (if AMD is enabled in agent)
-    if (payload.result?.postCallAnalysis) {
-      const analysis = payload.result.postCallAnalysis;
-      // AMD results may be in various formats, check common patterns
-      const analysisStr = JSON.stringify(analysis).toLowerCase();
-      if (analysisStr.includes('voicemail') ||
-        analysisStr.includes('vm') ||
-        analysisStr.includes('answering machine')) {
-        isVoicemail = true;
-        logger.info(`Voicemail detected via postCallAnalysis for callId: ${callId}`);
-      }
+  // Method 1: Check postCallAnalysis (if AMD is enabled in agent)
+  if (payload.result?.postCallAnalysis) {
+    const analysis = payload.result.postCallAnalysis;
+    // AMD results may be in various formats, check common patterns
+    const analysisStr = JSON.stringify(analysis).toLowerCase();
+    if (analysisStr.includes('voicemail') ||
+      analysisStr.includes('vm') ||
+      analysisStr.includes('answering machine')) {
+      isVoicemail = true;
+      logger.info(`Voicemail detected via postCallAnalysis for callId: ${callId}`);
     }
+  }
 
-    // Method 2: Check finishReason as fallback (inferred, not guaranteed)
-    // This is a heuristic approach - Dasha doesn't guarantee voicemail in finishReason
-    if (!isVoicemail && finishReason) {
-      const finishReasonLower = finishReason.toLowerCase();
-      // Only check if finishReason explicitly mentions voicemail-related terms
-      // This is conservative to avoid false positives
-      if (finishReasonLower.includes('voicemail') ||
-        finishReasonLower.includes('answering machine detected')) {
-        isVoicemail = true;
-        logger.info(`Voicemail inferred from finishReason for callId: ${callId}`, {
-          finishReason,
-          note: 'This is inferred, not guaranteed by Dasha API'
-        });
-      }
+  // Method 2: Check finishReason as fallback (inferred, not guaranteed)
+  // This is a heuristic approach - Dasha doesn't guarantee voicemail in finishReason
+  if (!isVoicemail && finishReason) {
+    const finishReasonLower = finishReason.toLowerCase();
+    // Only check if finishReason explicitly mentions voicemail-related terms
+    // This is conservative to avoid false positives
+    if (finishReasonLower.includes('voicemail') ||
+      finishReasonLower.includes('answering machine detected')) {
+      isVoicemail = true;
+      logger.info(`Voicemail inferred from finishReason for callId: ${callId}`, {
+        finishReason,
+        note: 'This is inferred, not guaranteed by Dasha API'
+      });
     }
+  }
 
-    // Determine contact status
-    const contactStatus = isVoicemail
-      ? CampaignContactCallStatus.VOICEMAIL
-      : CampaignContactCallStatus.FINISHED;
+  // Determine contact status
+  const contactStatus = isVoicemail
+    ? CampaignContactCallStatus.VOICEMAIL
+    : CampaignContactCallStatus.FINISHED;
 
-    // Successful call completion
-    await updateCallLogByCallId(callId, {
-      status: CallLogStatus.CONNECTED,
-      duration_seconds: durationSeconds,
-      error_message: null,
-      inspector_url: payload.inspectorUrl || null,
-      recording_url: recordingUrl,
-      started_at: startedAt,
-      finished_at: finishedAt,
-      transcript: transcript,
-      transcript_available: transcriptAvailable,
-    });
+  // Successful call completion
+  await updateCallLogByCallId(callId, {
+    status: CallLogStatus.CONNECTED,
+    duration_seconds: durationSeconds,
+    error_message: null, // No error for successful calls
+    inspector_url: payload.inspectorUrl || null,
+    recording_url: recordingUrl,
+    started_at: startedAt,
+    finished_at: finishedAt,
+    transcript: transcript,
+    transcript_available: transcriptAvailable,
+  });
 
-    // Get contact to find batch_id
-    const { prisma } = await import('../config/prisma');
-    const contact = await prisma.campaignContact.findUnique({
-      where: { id: callLog.contact_id },
-      select: { batch_id: true },
-    });
+  await updateCampaignContact(callLog.contact_id, {
+    call_status: contactStatus,
+  });
 
-    await updateCampaignContact(callLog.contact_id, {
-      call_status: contactStatus,
-    });
+  if (contact?.batch_id) {
+    await updateBatchStatusIfNeeded(contact.batch_id);
+  }
 
-    // Update batch status if needed
-    if (contact?.batch_id) {
-      await updateBatchStatusIfNeeded(contact.batch_id);
-    }
+  logger.info(`Call ${callId} completed successfully`, {
+    duration: durationSeconds,
+    finishReason: finishReason,
+    status: contactStatus,
+    isVoicemail,
+    campaignId: callLog.campaign_id,
+  });
 
-    logger.info(`Call ${callId} completed successfully`, {
-      duration: durationSeconds,
-      finishReason: finishReason,
-      status: contactStatus,
-      isVoicemail,
-      campaignId: callLog.campaign_id,
-    });
-
-    // Update campaign completed_calls count (only for finished calls, not voicemail)
-    if (!isVoicemail) {
-      const campaign = await getCampaign(callLog.campaign_id);
-      if (campaign) {
-        await updateCampaign(callLog.campaign_id, {
-          completed_calls: (campaign.completed_calls || 0) + 1,
-        });
-      }
+  // Update campaign completed_calls count (only for finished calls, not voicemail)
+  if (!isVoicemail) {
+    const campaign = await getCampaign(callLog.campaign_id);
+    if (campaign) {
+      await updateCampaign(callLog.campaign_id, {
+        completed_calls: (campaign.completed_calls || 0) + 1,
+      });
     }
   }
 }
 
 /**
  * Handle failed call logic
+ * 
+ * FailedWebHookPayload is sent when call fails before completion.
+ * Need to distinguish between UNAVAILABLE (busy, no answer, rejected) and FAILED (system errors).
  */
 async function handleFailedCall(callId: string, payload: WebhookPayload, callLog: any) {
+  const finishReason = payload.result?.finishReason || null;
+  const serviceStatus = payload.result?.serviceStatus || null;
+  const failDetails = payload.result?.failDetails || null;
+
+  // Determine proper error message/reason (priority: failDetails > finishReason > errorMessage > error > reason)
   const errorMessage =
+    getReason({
+      serviceStatus,
+      failDetails,
+      finishReason,
+      isUnavailable: false,
+      isVoicemail: false,
+    }) ||
     payload.errorMessage ||
     payload.error ||
     payload.reason ||
-    payload.result?.failDetails ||
-    payload.result?.finishReason ||
     'Call failed';
 
   const durationSeconds = Math.round(payload.durationSeconds || 0);
@@ -285,17 +462,33 @@ async function handleFailedCall(callId: string, payload: WebhookPayload, callLog
     recordingUrl = `https://blackbox.dasha.ai/api/v1/calls/media/${payload.recordId}`;
   }
 
-  // Check if error indicates unavailable (invalid number, unreachable, rejected, busy)
-  const errorLower = errorMessage.toLowerCase();
+  // Check if error indicates unavailable (invalid number, unreachable, rejected, busy, no answer)
+  // Priority: Check serviceStatus first, then failDetails, then error message content
   const isUnavailable =
-    errorLower.includes('invalid') ||
-    errorLower.includes('unreachable') ||
-    errorLower.includes('rejected') ||
-    errorLower.includes('busy') ||
-    errorLower.includes('no answer') ||
-    errorLower.includes('not available') ||
-    errorLower.includes('disconnected') ||
-    errorLower.includes('number not in service');
+    serviceStatus === 'Busy' ||
+    serviceStatus === 'NoAnswer' ||
+    serviceStatus === 'ConnectionError' ||
+    (failDetails && (
+      failDetails.toLowerCase().includes('busy') ||
+      failDetails.toLowerCase().includes('no answer') ||
+      failDetails.toLowerCase().includes('temporarily unavailable') ||
+      failDetails.toLowerCase().includes('wrong number') ||
+      failDetails.toLowerCase().includes('invalid') ||
+      failDetails.toLowerCase().includes('unreachable') ||
+      failDetails.toLowerCase().includes('rejected') ||
+      failDetails.toLowerCase().includes('486') || // Busy here
+      failDetails.toLowerCase().includes('480')    // Temporarily Unavailable
+    )) ||
+    (errorMessage && (
+      errorMessage.toLowerCase().includes('invalid') ||
+      errorMessage.toLowerCase().includes('unreachable') ||
+      errorMessage.toLowerCase().includes('rejected') ||
+      errorMessage.toLowerCase().includes('busy') ||
+      errorMessage.toLowerCase().includes('no answer') ||
+      errorMessage.toLowerCase().includes('not available') ||
+      errorMessage.toLowerCase().includes('disconnected') ||
+      errorMessage.toLowerCase().includes('number not in service')
+    ));
 
   // Determine contact status
   const contactStatus = isUnavailable
@@ -333,6 +526,7 @@ async function handleFailedCall(callId: string, payload: WebhookPayload, callLog
   logger.info(`Call ${callId} failed`, {
     error: errorMessage,
     status: contactStatus,
+    serviceStatus,
     isUnavailable,
     duration: durationSeconds,
     campaignId: callLog.campaign_id,
@@ -394,7 +588,7 @@ async function handleDeadlineExceeded(callId: string, payload: WebhookPayload, c
   // Parse timestamps (may be invalid default dates from Dasha)
   let startedAt: Date | null = null;
   let finishedAt: Date | null = null;
-  
+
   if (payload.createdTime && payload.createdTime !== '0001-01-01T00:00:00+00:00') {
     startedAt = new Date(payload.createdTime);
   }
@@ -407,7 +601,7 @@ async function handleDeadlineExceeded(callId: string, payload: WebhookPayload, c
     finishedAt = new Date();
   }
 
-  const durationSeconds = finishedAt && startedAt 
+  const durationSeconds = finishedAt && startedAt
     ? Math.round((finishedAt.getTime() - startedAt.getTime()) / 1000)
     : 0;
 

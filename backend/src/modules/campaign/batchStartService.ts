@@ -175,6 +175,19 @@ export async function startBatch(batchId: number): Promise<StartBatchResponse> {
       started_at: new Date(),
     });
 
+    // Update campaign status to running if it's still pending
+    const { updateCampaign } = await import('../../database/callLogRepository');
+    const { CampaignStatus } = await import('../../types/enums');
+    if (campaign.status === CampaignStatus.PENDING) {
+      await updateCampaign(batch.campaign_id, {
+        status: CampaignStatus.RUNNING,
+      });
+      logger.info(`Campaign ${batch.campaign_id} status updated to running`, {
+        campaignId: batch.campaign_id,
+        batchId: batchId,
+      });
+    }
+
     // Prepare call configurations for Dasha bulk API
     const callConfigs = batchContacts.map((contact) => {
       const additionalData: Record<string, any> = {};

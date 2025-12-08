@@ -5,6 +5,7 @@
 
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import toast from 'react-hot-toast';
 import { formatDateSync } from '../utils/dateFormatter';
 import { api } from '../api';
 import { useCampaignBatchesPolling } from '../hooks/useBatchPolling';
@@ -78,7 +79,8 @@ export default function CampaignDetailsPage() {
   const [callLogs, setCallLogs] = useState<CallLog[]>([]);
   const [batches, setBatches] = useState<Batch[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  // Error state kept for backward compatibility but errors are shown via toast
+  const [, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'batches' | 'contacts' | 'logs'>('batches');
   const [startingBatch, setStartingBatch] = useState<number | null>(null);
   const [startingAllBatches, setStartingAllBatches] = useState(false);
@@ -119,7 +121,13 @@ export default function CampaignDetailsPage() {
 
       // Agent name is loaded from context, no need to fetch here
     } catch (err: any) {
-      setError(err.message || 'Failed to load campaign');
+      const errorMessage = err.message || 'Failed to load campaign';
+      toast.error(errorMessage);
+      setError(errorMessage);
+      // Navigate back to campaigns after a short delay
+      setTimeout(() => {
+        navigate('/campaigns');
+      }, 2000);
     } finally {
       setLoading(false);
     }
@@ -130,13 +138,18 @@ export default function CampaignDetailsPage() {
     try {
       const result = await api.startBatch(batchId);
       if (result.success) {
+        toast.success('Batch started successfully');
         // Reload campaign details to get updated batch status
         await loadCampaignDetails();
       } else {
-        setError(result.message || 'Failed to start batch');
+        const errorMessage = result.message || 'Failed to start batch';
+        toast.error(errorMessage);
+        setError(errorMessage);
       }
     } catch (err: any) {
-      setError(err.message || 'Failed to start batch');
+      const errorMessage = err.message || 'Failed to start batch';
+      toast.error(errorMessage);
+      setError(errorMessage);
     } finally {
       setStartingBatch(null);
     }
@@ -148,13 +161,18 @@ export default function CampaignDetailsPage() {
     try {
       const result = await api.startAllBatches(parseInt(id));
       if (result.success) {
+        toast.success('All batches started successfully');
         // Reload campaign details to get updated batch status
         await loadCampaignDetails();
       } else {
-        setError(result.message || 'Failed to start all batches');
+        const errorMessage = result.message || 'Failed to start all batches';
+        toast.error(errorMessage);
+        setError(errorMessage);
       }
     } catch (err: any) {
-      setError(err.message || 'Failed to start all batches');
+      const errorMessage = err.message || 'Failed to start all batches';
+      toast.error(errorMessage);
+      setError(errorMessage);
     } finally {
       setStartingAllBatches(false);
     }
@@ -165,12 +183,33 @@ export default function CampaignDetailsPage() {
     setIsDeleting(true);
     try {
       await api.deleteCampaign(parseInt(id));
+      toast.success('Campaign deleted successfully');
       // Redirect to campaigns list after successful deletion
       navigate('/campaigns');
     } catch (err: any) {
-      setError(err.message || 'Failed to delete campaign');
+      const errorMessage = err.message || 'Failed to delete campaign';
+      toast.error(errorMessage);
       setIsDeleting(false);
       setShowDeleteModal(false);
+    }
+  };
+
+  const handleExportCampaignAnalytics = async (format: 'csv' | 'json') => {
+    if (!id) return;
+    try {
+      await api.exportCampaignAnalytics(parseInt(id), format);
+      toast.success(`Campaign analytics exported as ${format.toUpperCase()}`);
+    } catch (err: any) {
+      toast.error(err.message || `Failed to export campaign analytics as ${format}`);
+    }
+  };
+
+  const handleExportBatchAnalytics = async (batchId: number, format: 'csv' | 'json') => {
+    try {
+      await api.exportBatchAnalytics(batchId, format);
+      toast.success(`Batch analytics exported as ${format.toUpperCase()}`);
+    } catch (err: any) {
+      toast.error(err.message || `Failed to export batch analytics as ${format}`);
     }
   };
 
@@ -349,64 +388,44 @@ export default function CampaignDetailsPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-gray-50 py-6 px-4 sm:px-6 lg:px-12">
-        <div className="max-w-[95%] mx-auto">
-          <div className="bg-white shadow-lg rounded-lg overflow-hidden">
-            <div className="px-10 py-8 border-b border-gray-200">
-              <div className="mb-6">
-                <div className="animate-pulse bg-gray-200 rounded h-6 w-48 mb-4"></div>
-              </div>
+      <div className="min-h-screen bg-gray-50 py-3 px-4">
+        <div className="bg-white shadow-lg rounded-lg overflow-hidden">
+          <div className="px-4 py-3 border-b border-gray-200">
+            <div className="mb-3">
+              <div className="animate-pulse bg-gray-200 rounded h-5 w-32 mb-2"></div>
             </div>
-            <div className="px-10 py-8">
-              <CampaignDetailsSkeleton />
-            </div>
+          </div>
+          <div className="px-4 py-3">
+            <CampaignDetailsSkeleton />
           </div>
         </div>
       </div>
     );
   }
 
-  if (error || !campaign) {
-    return (
-      <div className="min-h-screen bg-gray-50 py-6 px-4 sm:px-6 lg:px-12">
-        <div className="max-w-[95%] mx-auto">
-          <div className="bg-white shadow-lg rounded-lg p-8">
-            <div className="mb-4">
-              <button
-                onClick={() => navigate('/campaigns')}
-                className="text-gray-600 hover:text-gray-900 mb-4"
-              >
-                ← Back to Campaigns
-              </button>
-            </div>
-            <div className="bg-red-50 border border-red-200 rounded-md p-4">
-              <p className="text-red-700">{error || 'Campaign not found'}</p>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
+  if (!campaign) {
+    // If no campaign and not loading, navigate back (error already shown as toast)
+    return null;
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 py-6 px-4 sm:px-6 lg:px-12">
-      <div className="max-w-[95%] mx-auto">
-        <div className="bg-white shadow-lg rounded-lg overflow-hidden">
-          {/* Header */}
-          <div className="bg-white border-b border-gray-200 px-10 py-8">
+    <div className="min-h-screen bg-gray-50 py-3 px-4">
+      <div className="bg-white shadow-lg rounded-lg overflow-hidden">
+        {/* Header */}
+        <div className="bg-white border-b border-gray-200 px-4 py-3">
             <button
               onClick={() => navigate('/campaigns')}
-              className="text-gray-600 hover:text-gray-900 mb-6 flex items-center transition-colors duration-200"
+              className="text-gray-600 hover:text-gray-900 mb-3 flex items-center transition-colors duration-200 text-xs"
             >
-              <svg className="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg className="w-4 h-4 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
               </svg>
               Back to Campaigns
             </button>
             <div className="flex items-center justify-between">
               <div className="flex-1">
-                <h1 className="text-3xl font-bold text-gray-900 mb-4">{campaign.name}</h1>
-                <div className="flex items-center space-x-6 text-sm text-gray-600 mb-4">
+                <h1 className="text-xl font-bold text-gray-900 mb-2">{campaign.name}</h1>
+                <div className="flex items-center space-x-4 text-xs text-gray-600 mb-2">
                   <span className="flex items-center">
                     <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V8a2 2 0 00-2-2h-5m-4 0V5a2 2 0 114 0v1m-4 0a2 2 0 104 0m-5 8a2 2 0 100-4 2 2 0 000 4zm0 0c1.306 0 2.417.835 2.83 2M9 14a3.001 3.001 0 00-2.83 2M15 11h3m-3 4h2" />
@@ -424,72 +443,72 @@ export default function CampaignDetailsPage() {
                     Created: {formatDate(campaign.created_at)}
                   </span>
                 </div>
-                <div className="flex items-center space-x-3 mt-2">
+                <div className="flex items-center space-x-2 mt-1">
                   <button
-                    onClick={() => api.exportCampaignAnalytics(parseInt(id!), 'csv')}
+                    onClick={() => handleExportCampaignAnalytics('csv')}
                     disabled={campaign.status !== 'completed'}
                     title={campaign.status !== 'completed' ? 'Download available after campaign is completed' : 'Export campaign analytics as CSV'}
-                    className="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-white"
+                    className="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-white"
                   >
-                    <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <svg className="w-3 h-3 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
                     </svg>
                     Export CSV
                   </button>
                   <button
-                    onClick={() => api.exportCampaignAnalytics(parseInt(id!), 'json')}
+                    onClick={() => handleExportCampaignAnalytics('json')}
                     disabled={campaign.status !== 'completed'}
                     title={campaign.status !== 'completed' ? 'Download available after campaign is completed' : 'Export campaign analytics as JSON'}
-                    className="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-white"
+                    className="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-white"
                   >
-                    <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <svg className="w-3 h-3 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
                     </svg>
                     Export JSON
                   </button>
                 </div>
               </div>
-              <div className="flex items-center space-x-4">
-                <span className={`px-4 py-2 inline-flex text-sm leading-5 font-semibold rounded-full ${getStatusColor(campaign.status)}`}>
+              <div className="flex items-center space-x-2">
+                <span className={`px-2 py-1 inline-flex text-xs leading-4 font-semibold rounded-full ${getStatusColor(campaign.status)}`}>
                   {campaign.status.charAt(0).toUpperCase() + campaign.status.slice(1)}
                 </span>
                 {batches.length > 0 && batches.some(b => b.status === 'not_started') && (
                   <button
                     onClick={handleStartAllBatches}
                     disabled={startingAllBatches}
-                    className="px-4 py-2 text-sm font-medium text-white bg-blue-600 border border-transparent rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:bg-blue-400 disabled:cursor-not-allowed transition-colors duration-200"
+                    className="px-2 py-0.5.5 text-xs font-medium text-white bg-blue-600 border border-transparent rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:bg-blue-400 disabled:cursor-not-allowed transition-colors duration-200"
                   >
                     {startingAllBatches ? 'Starting...' : 'Start All Batches'}
                   </button>
                 )}
                 <button
                   onClick={() => setShowDeleteModal(true)}
-                  className="px-4 py-2 text-sm font-medium text-white bg-red-600 border border-transparent rounded-lg hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500 transition-colors duration-200"
+                  className="px-2 py-0.5.5 text-xs font-medium text-white bg-red-600 border border-transparent rounded-lg hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500 transition-colors duration-200"
                 >
-                  <svg className="w-4 h-4 inline mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <svg className="w-3 h-3 inline mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                   </svg>
-                  Delete Campaign
+                  Delete
                 </button>
               </div>
             </div>
           </div>
 
-          <div className="px-10 py-8">
+          <div className="px-4 py-3">
 
           {/* Statistics */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8 mb-10">
-            <div className="bg-gray-50 rounded-lg p-8 border border-gray-200">
-              <div className="text-sm font-medium text-gray-600 mb-2">Total Contacts</div>
-              <div className="text-4xl font-bold text-gray-900">{campaign.total_contacts}</div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+            <div className="bg-gray-50 rounded-lg p-4 border border-gray-200">
+              <div className="text-xs font-medium text-gray-600 mb-1">Total Contacts</div>
+              <div className="text-2xl font-bold text-gray-900">{campaign.total_contacts}</div>
             </div>
-            <div className="bg-gray-50 rounded-lg p-8 border border-gray-200">
-              <div className="text-sm font-medium text-gray-600 mb-2">Completed Calls</div>
-              <div className="text-4xl font-bold text-gray-900">{campaign.completed_calls}</div>
+            <div className="bg-gray-50 rounded-lg p-4 border border-gray-200">
+              <div className="text-xs font-medium text-gray-600 mb-1">Completed Calls</div>
+              <div className="text-2xl font-bold text-gray-900">{campaign.completed_calls}</div>
             </div>
-            <div className="bg-gray-50 rounded-lg p-8 border border-gray-200">
-              <div className="text-sm font-medium text-gray-600 mb-2">Success Rate</div>
-              <div className="text-4xl font-bold text-gray-900">
+            <div className="bg-gray-50 rounded-lg p-4 border border-gray-200">
+              <div className="text-xs font-medium text-gray-600 mb-1">Success Rate</div>
+              <div className="text-2xl font-bold text-gray-900">
                 {campaign.total_contacts > 0
                   ? Math.round((campaign.completed_calls / campaign.total_contacts) * 100)
                   : 0}%
@@ -498,15 +517,15 @@ export default function CampaignDetailsPage() {
           </div>
 
           {/* Tabs */}
-          <div className="border-b border-gray-200 mb-8">
-            <nav className="-mb-px flex space-x-10">
+          <div className="border-b border-gray-200 mb-4">
+            <nav className="-mb-px flex space-x-6">
               <button
                 onClick={() => setActiveTab('batches')}
                 className={`${
                   activeTab === 'batches'
                     ? 'border-gray-900 text-gray-900 font-semibold'
                     : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
-                } whitespace-nowrap py-5 px-1 border-b-2 font-medium text-sm transition-colors duration-200`}
+                } whitespace-nowrap py-2 px-1 border-b-2 font-medium text-xs transition-colors duration-200`}
               >
                 Batches ({batches.length})
               </button>
@@ -516,7 +535,7 @@ export default function CampaignDetailsPage() {
                   activeTab === 'contacts'
                     ? 'border-gray-900 text-gray-900 font-semibold'
                     : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
-                } whitespace-nowrap py-5 px-1 border-b-2 font-medium text-sm transition-colors duration-200`}
+                } whitespace-nowrap py-2 px-1 border-b-2 font-medium text-xs transition-colors duration-200`}
               >
                 Contacts ({contacts.length})
               </button>
@@ -526,7 +545,7 @@ export default function CampaignDetailsPage() {
                   activeTab === 'logs'
                     ? 'border-gray-900 text-gray-900 font-semibold'
                     : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
-                } whitespace-nowrap py-5 px-1 border-b-2 font-medium text-sm transition-colors duration-200`}
+                } whitespace-nowrap py-2 px-1 border-b-2 font-medium text-xs transition-colors duration-200`}
               >
                 Call Logs ({callLogs.length})
               </button>
@@ -541,26 +560,26 @@ export default function CampaignDetailsPage() {
                   <svg className="mx-auto h-12 w-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
                   </svg>
-                  <p className="mt-4 text-gray-500 text-lg font-medium">No contacts found</p>
+                  <p className="mt-4 text-gray-500 text-xs font-medium">No contacts found</p>
                 </div>
               ) : (
                 <div className="overflow-x-auto rounded-lg border border-gray-200">
                   <table className="min-w-full divide-y divide-gray-200">
                     <thead className="bg-gray-50">
                       <tr>
-                        <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                        <th className="px-3 py-2 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                           Name
                         </th>
-                        <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                        <th className="px-3 py-2 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                           Phone
                         </th>
-                        <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                        <th className="px-3 py-2 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                           Status
                         </th>
-                        <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                        <th className="px-3 py-2 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                           Retries
                         </th>
-                        <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                        <th className="px-3 py-2 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                           Last Attempt
                         </th>
                       </tr>
@@ -568,23 +587,23 @@ export default function CampaignDetailsPage() {
                     <tbody className="bg-white divide-y divide-gray-200">
                       {contacts.map((contact) => (
                         <tr key={contact.id} className="hover:bg-gray-50 transition-colors duration-150">
-                          <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
+                          <td className="px-3 py-2 whitespace-nowrap text-xs font-medium text-gray-900">
                             {contact.name || <span className="text-gray-400 italic">No name</span>}
                           </td>
-                          <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600 font-mono">
+                          <td className="px-3 py-2 whitespace-nowrap text-xs text-gray-600 font-mono">
                             {contact.phone}
                           </td>
-                          <td className="px-6 py-4 whitespace-nowrap">
-                            <span className={`px-3 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${getCallStatusColor(contact.call_status)}`}>
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            <span className={`px-2 py-0.5 inline-flex text-xs leading-4 font-semibold rounded-full ${getCallStatusColor(contact.call_status)}`}>
                               {contact.call_status.replace('_', ' ')}
                             </span>
                           </td>
-                          <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
-                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800">
+                          <td className="px-3 py-2 whitespace-nowrap text-xs text-gray-600">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800">
                               {contact.retry_count}
                             </span>
                           </td>
-                          <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
+                          <td className="px-3 py-2 whitespace-nowrap text-xs text-gray-600">
                             {contact.last_attempt_at ? formatDate(contact.last_attempt_at) : <span className="text-gray-400">-</span>}
                           </td>
                         </tr>
@@ -604,7 +623,7 @@ export default function CampaignDetailsPage() {
                   <svg className="mx-auto h-12 w-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
                   </svg>
-                  <p className="mt-4 text-gray-500 text-lg font-medium">No batches found</p>
+                  <p className="mt-4 text-gray-500 text-xs font-medium">No batches found</p>
                 </div>
               ) : (
                 <div className="space-y-4">
@@ -623,7 +642,7 @@ export default function CampaignDetailsPage() {
                           className="bg-white hover:bg-gray-50 transition-colors duration-150 cursor-pointer"
                           onClick={() => toggleBatch(batch.id)}
                         >
-                          <div className="px-6 py-4 flex items-center justify-between">
+                          <div className="px-3 py-2 flex items-center justify-between">
                             <div className="flex items-center space-x-4 flex-1">
                               <button className="text-gray-400 hover:text-gray-600 transition-colors">
                                 {isExpanded ? (
@@ -638,8 +657,8 @@ export default function CampaignDetailsPage() {
                               </button>
                               <div className="flex-1">
                                 <div className="flex items-center space-x-4">
-                                  <span className="text-sm font-semibold text-gray-900">Batch {batch.batch_number}</span>
-                                  <span className={`px-3 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${getBatchStatusColor(batch.status)}`}>
+                                  <span className="text-xs font-semibold text-gray-900">Batch {batch.batch_number}</span>
+                                  <span className={`px-2 py-0.5 inline-flex text-xs leading-4 font-semibold rounded-full ${getBatchStatusColor(batch.status)}`}>
                                     {batch.status.replace('_', ' ').replace(/\b\w/g, l => l.toUpperCase())}
                                   </span>
                                   <div className="flex items-center flex-1 max-w-md">
@@ -655,7 +674,7 @@ export default function CampaignDetailsPage() {
                                         style={{ width: `${progress}%` }}
                                       ></div>
                                     </div>
-                                    <span className="text-sm text-gray-600 min-w-[80px]">
+                                    <span className="text-xs text-gray-600 min-w-[80px]">
                                       {batch.processed_leads}/{batch.total_leads} ({progress}%)
                                     </span>
                                   </div>
@@ -675,7 +694,7 @@ export default function CampaignDetailsPage() {
                                     handleStartBatch(batch.id);
                                   }}
                                   disabled={startingBatch === batch.id || startingAllBatches}
-                                  className="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-blue-600 border border-transparent rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:bg-blue-400 disabled:cursor-not-allowed transition-colors duration-200"
+                                  className="inline-flex items-center px-2 py-0.5.5 text-xs font-medium text-white bg-blue-600 border border-transparent rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:bg-blue-400 disabled:cursor-not-allowed transition-colors duration-200"
                                 >
                                   {startingBatch === batch.id ? 'Starting...' : 'Start Batch'}
                                 </button>
@@ -685,7 +704,7 @@ export default function CampaignDetailsPage() {
                                   <button
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      api.exportBatchAnalytics(batch.id, 'csv');
+                                      handleExportBatchAnalytics(batch.id, 'csv');
                                     }}
                                     title="Export batch analytics as CSV"
                                     className="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors duration-200"
@@ -698,7 +717,7 @@ export default function CampaignDetailsPage() {
                                   <button
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      api.exportBatchAnalytics(batch.id, 'json');
+                                      handleExportBatchAnalytics(batch.id, 'json');
                                     }}
                                     title="Export batch analytics as JSON"
                                     className="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors duration-200"
@@ -715,7 +734,7 @@ export default function CampaignDetailsPage() {
                                   <button
                                     disabled
                                     title="Download available after batch is completed"
-                                    className="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-400 bg-gray-100 border border-gray-300 rounded-lg opacity-50 cursor-not-allowed"
+                                    className="inline-flex items-center px-2 py-0.5.5 text-xs font-medium text-gray-400 bg-gray-100 border border-gray-300 rounded-lg opacity-50 cursor-not-allowed"
                                   >
                                     <svg className="w-3.5 h-3.5 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
@@ -725,7 +744,7 @@ export default function CampaignDetailsPage() {
                                   <button
                                     disabled
                                     title="Download available after batch is completed"
-                                    className="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-400 bg-gray-100 border border-gray-300 rounded-lg opacity-50 cursor-not-allowed"
+                                    className="inline-flex items-center px-2 py-0.5.5 text-xs font-medium text-gray-400 bg-gray-100 border border-gray-300 rounded-lg opacity-50 cursor-not-allowed"
                                   >
                                     <svg className="w-3.5 h-3.5 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
@@ -742,17 +761,17 @@ export default function CampaignDetailsPage() {
                         {isExpanded && (
                           <div className="border-t border-gray-200 bg-gray-50">
                             {isLoadingContacts ? (
-                              <div className="px-6 py-4">
+                              <div className="px-3 py-2">
                                 <div className="animate-pulse bg-gray-200 rounded h-4 w-32 mb-4"></div>
                                 <BatchContactsSkeleton />
                               </div>
                             ) : batchContactsList.length === 0 ? (
-                              <div className="px-6 py-8 text-center text-sm text-gray-500">
+                              <div className="px-6 py-8 text-center text-xs text-gray-500">
                                 No contacts found in this batch
                               </div>
                             ) : (
-                              <div className="px-6 py-4">
-                                <h3 className="text-sm font-semibold text-gray-700 mb-4">Contacts ({batchContactsList.length})</h3>
+                              <div className="px-3 py-2">
+                                <h3 className="text-xs font-semibold text-gray-700 mb-4">Contacts ({batchContactsList.length})</h3>
                                 <div className="space-y-2">
                                   {batchContactsList.map((contact) => {
                                     const isContactExpanded = expandedContacts.has(contact.id);
@@ -779,10 +798,10 @@ export default function CampaignDetailsPage() {
                                             </button>
                                             <div className="flex-1">
                                               <div className="flex items-center space-x-3">
-                                                <span className="text-sm font-medium text-gray-900">
+                                                <span className="text-xs font-medium text-gray-900">
                                                   {contact.name || <span className="text-gray-400 italic">No name</span>}
                                                 </span>
-                                                <span className="text-sm text-gray-600 font-mono">{contact.phone}</span>
+                                                <span className="text-xs text-gray-600 font-mono">{contact.phone}</span>
                                                 <span className={`px-2 py-0.5 inline-flex text-xs leading-4 font-semibold rounded-full ${getCallStatusColor(contact.call_status)}`}>
                                                   {contact.call_status.replace('_', ' ')}
                                                 </span>
@@ -820,7 +839,7 @@ export default function CampaignDetailsPage() {
                                                         <div>Duration: {formatDuration(log.duration_seconds)}</div>
                                                       )}
                                                       {log.error_message && (
-                                                        <div className="text-red-600">Error: {log.error_message}</div>
+                                                        <div className="text-gray-700">Reason: {log.error_message}</div>
                                                       )}
                                                       {log.transcript_available && log.transcript && (
                                                         <div className="mt-2">
@@ -882,35 +901,35 @@ export default function CampaignDetailsPage() {
                   <svg className="mx-auto h-12 w-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                   </svg>
-                  <p className="mt-4 text-gray-500 text-lg font-medium">No call logs found</p>
+                  <p className="mt-4 text-gray-500 text-xs font-medium">No call logs found</p>
                 </div>
               ) : (
                 <div className="overflow-x-auto rounded-lg border border-gray-200">
                   <table className="min-w-full divide-y divide-gray-200">
                     <thead className="bg-gray-50">
                       <tr>
-                        <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                        <th className="px-3 py-2 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                           Started
                         </th>
-                        <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                        <th className="px-3 py-2 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                           Finished
                         </th>
-                        <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                        <th className="px-3 py-2 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                           Phone
                         </th>
-                        <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                        <th className="px-3 py-2 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                           Batch
                         </th>
-                        <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                        <th className="px-3 py-2 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                           Status
                         </th>
-                        <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                        <th className="px-3 py-2 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                           Duration
                         </th>
-                        <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
-                          Error
+                        <th className="px-3 py-2 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                          Reason
                         </th>
-                        <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                        <th className="px-3 py-2 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                           Actions
                         </th>
                       </tr>
@@ -918,16 +937,16 @@ export default function CampaignDetailsPage() {
                     <tbody className="bg-white divide-y divide-gray-200">
                       {callLogs.map((log) => (
                         <tr key={log.id} className="hover:bg-gray-50 transition-colors duration-150">
-                          <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
+                          <td className="px-3 py-2 whitespace-nowrap text-xs text-gray-600">
                             {log.started_at ? formatDate(log.started_at) : <span className="text-gray-400">-</span>}
                           </td>
-                          <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
+                          <td className="px-3 py-2 whitespace-nowrap text-xs text-gray-600">
                             {log.finished_at ? formatDate(log.finished_at) : <span className="text-gray-400">-</span>}
                           </td>
-                          <td className="px-6 py-4 whitespace-nowrap text-sm font-mono text-gray-600">
+                          <td className="px-3 py-2 whitespace-nowrap text-xs font-mono text-gray-600">
                             {log.contact?.phone || <span className="text-gray-400">-</span>}
                           </td>
-                          <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
+                          <td className="px-3 py-2 whitespace-nowrap text-xs text-gray-600">
                             {log.contact?.batch?.batch_number ? (
                               <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-800">
                                 Batch {log.contact.batch.batch_number}
@@ -936,29 +955,29 @@ export default function CampaignDetailsPage() {
                               <span className="text-gray-400">-</span>
                             )}
                           </td>
-                          <td className="px-6 py-4 whitespace-nowrap">
-                            <span className={`px-3 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${getCallStatusColor(log.contact?.call_status || log.status)}`}>
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            <span className={`px-2 py-0.5 inline-flex text-xs leading-4 font-semibold rounded-full ${getCallStatusColor(log.contact?.call_status || log.status)}`}>
                               {(log.contact?.call_status || log.status).replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}
                             </span>
                           </td>
-                          <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
+                          <td className="px-3 py-2 whitespace-nowrap text-xs text-gray-600">
                             {formatDuration(log.duration_seconds)}
                           </td>
-                          <td className="px-6 py-4 text-sm text-gray-600 max-w-xs truncate">
+                          <td className="px-3 py-2 text-xs text-gray-600 max-w-xs truncate" title={log.error_message || undefined}>
                             {log.error_message ? (
-                              <span className="text-red-600" title={log.error_message}>{log.error_message}</span>
+                              <span className="text-gray-800">{log.error_message}</span>
                             ) : (
                               <span className="text-gray-400">-</span>
                             )}
                           </td>
-                          <td className="px-6 py-4 text-sm font-medium">
+                          <td className="px-3 py-2 text-xs font-medium">
                             <div className="flex items-center space-x-3">
                               {log.inspector_url && (
                                 <a
                                   href={log.inspector_url}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 bg-gray-100 border border-gray-300 rounded-lg hover:bg-gray-200 transition-all duration-200 whitespace-nowrap"
+                                  className="inline-flex items-center px-2 py-0.5 text-xs font-medium text-gray-700 bg-gray-100 border border-gray-300 rounded-lg hover:bg-gray-200 transition-all duration-200 whitespace-nowrap"
                                 >
                                   <svg className="w-4 h-4 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
@@ -1003,17 +1022,15 @@ export default function CampaignDetailsPage() {
           )}
           </div>
         </div>
+        {/* Delete Campaign Modal */}
+        <DeleteCampaignModal
+          isOpen={showDeleteModal}
+          campaignName={campaign?.name || ''}
+          onClose={() => setShowDeleteModal(false)}
+          onConfirm={handleDeleteCampaign}
+          isDeleting={isDeleting}
+        />
       </div>
-
-      {/* Delete Campaign Modal */}
-      <DeleteCampaignModal
-        isOpen={showDeleteModal}
-        campaignName={campaign?.name || ''}
-        onClose={() => setShowDeleteModal(false)}
-        onConfirm={handleDeleteCampaign}
-        isDeleting={isDeleting}
-      />
-    </div>
   );
 }
 

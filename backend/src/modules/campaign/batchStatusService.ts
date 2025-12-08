@@ -101,11 +101,36 @@ export async function updateCampaignStatusIfNeeded(campaignId: number): Promise<
     const campaign = await getCampaign(campaignId);
     if (!campaign) return;
 
-    // Only check if campaign is running (don't update if already completed/failed)
-    if (campaign.status !== CampaignStatus.RUNNING) return;
-
     // Get all batches for this campaign
     const batches = await getBatchesForCampaign(campaignId);
+
+    if (batches.length === 0) return;
+
+    // If campaign is still pending but batches are completing, set it to running first
+    // This handles edge cases where batch completion happens before campaign status update
+    if (campaign.status === CampaignStatus.PENDING) {
+      // Check if any batch has started (running or completed)
+      const hasStartedBatches = batches.some(b =>
+        b.status === 'running' || b.status === 'completed' || b.status === 'partially_completed'
+      );
+
+      if (hasStartedBatches) {
+        await updateCampaign(campaignId, {
+          status: CampaignStatus.RUNNING,
+        });
+        logger.info(`Campaign ${campaignId} status updated to running (was pending)`, {
+          campaignId,
+        });
+        // Update campaign object for subsequent checks
+        campaign.status = CampaignStatus.RUNNING;
+      } else {
+        // No batches started yet, can't update campaign status
+        return;
+      }
+    }
+
+    // Only check if campaign is running (don't update if already completed/failed)
+    if (campaign.status !== CampaignStatus.RUNNING) return;
 
     if (batches.length === 0) return;
 

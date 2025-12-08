@@ -5,6 +5,7 @@
 
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import toast from 'react-hot-toast';
 import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
 
@@ -26,13 +27,18 @@ export default function LoginPage() {
     try {
       const data = await api.login(formData.username, formData.password);
       if (data.success) {
+        toast.success('Login successful');
         login(data.token, data.user);
         navigate('/campaigns');
       } else {
-        setError(data.error || 'Login failed');
+        const errorMessage = data.error || 'Login failed';
+        toast.error(errorMessage);
+        setError(errorMessage);
       }
     } catch (err: any) {
-      setError(err.message || 'An error occurred');
+      const errorMessage = err.message || 'An error occurred';
+      toast.error(errorMessage);
+      setError(errorMessage);
     } finally {
       setLoading(false);
     }
