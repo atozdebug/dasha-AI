@@ -18,7 +18,7 @@ NC='\033[0m' # No Color
 APP_DIR="/opt/dasha-voip-v2"
 APP_USER="dasha-voip"
 V1_DIR="/opt/dasha-voip"
-NODE_VERSION="18"  # LTS version
+NODE_VERSION="24"  # LTS version
 BACKEND_PORT=3000
 FRONTEND_PORT=3001
 
@@ -60,28 +60,16 @@ else
 fi
 echo ""
 
-# Update system packages (skip if already up to date)
-echo -e "${YELLOW}Updating system packages...${NC}"
-export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
+# Skip apt-get update for v2 upgrades (saves memory on 512MB servers)
+# All packages should already be installed from v1
+echo -e "${GREEN}Skipping package update (v2 upgrade - packages already installed)${NC}"
+echo -e "${GREEN}All essential packages should already be installed from v1${NC}"
 
-# Install essential packages (if not already installed)
-echo -e "${YELLOW}Checking essential packages...${NC}"
-apt-get install -y -qq \
-    curl \
-    wget \
-    git \
-    build-essential \
-    python3 \
-    ca-certificates \
-    gnupg \
-    lsb-release 2>/dev/null || true
-
-# Install nginx (if not installed)
+# Check nginx (should already be installed from v1)
 echo -e "${YELLOW}Checking nginx...${NC}"
 if ! command -v nginx &> /dev/null; then
-    apt-get install -y -qq nginx
-    echo -e "${GREEN}nginx installed${NC}"
+    echo -e "${YELLOW}Warning: nginx not found. It should be installed from v1.${NC}"
+    echo -e "${YELLOW}You may need to install it manually if needed.${NC}"
 else
     echo -e "${GREEN}nginx already installed${NC}"
 fi
@@ -91,14 +79,10 @@ echo -e "${YELLOW}Configuring nginx...${NC}"
 NGINX_CONF="/etc/nginx/sites-available/dasha-voip"
 cat > "$NGINX_CONF" <<EOF
 # Dasha VOIP Application - Nginx Configuration
-# This configuration proxies requests to the backend and frontend
+# Serves static frontend files and proxies API requests to backend
 
 upstream backend {
     server localhost:$BACKEND_PORT;
-}
-
-upstream frontend {
-    server localhost:$FRONTEND_PORT;
 }
 
 server {
@@ -108,17 +92,19 @@ server {
     # Increase body size limit for file uploads
     client_max_body_size 10M;
 
-    # Frontend (React/Vite)
+    # Root directory for static files (frontend build output)
+    root $APP_DIR/frontend/dist;
+    index index.html;
+
+    # Frontend - Serve static files
     location / {
-        proxy_pass http://frontend;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade \$http_upgrade;
-        proxy_set_header Connection 'upgrade';
-        proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto \$scheme;
-        proxy_cache_bypass \$http_upgrade;
+        try_files \$uri \$uri/ /index.html;
+        
+        # Cache static assets
+        location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|ttf|eot)$ {
+            expires 1y;
+            add_header Cache-Control "public, immutable";
+        }
     }
 
     # Backend API
@@ -307,7 +293,7 @@ fi
 mkdir -p "$APP_DIR/backend/logs"
 chown "$APP_USER:$APP_USER" "$APP_DIR/backend/logs"
 
-# Create PM2 ecosystem file
+# Create PM2 ecosystem file (backend only - frontend served by nginx)
 echo -e "${YELLOW}Creating PM2 configuration...${NC}"
 cat > "$APP_DIR/ecosystem.config.js" <<EOF
 module.exports = {
@@ -328,29 +314,6 @@ module.exports = {
       node_args: '--max-old-space-size=150',
       error_file: '$APP_DIR/logs/backend-error.log',
       out_file: '$APP_DIR/logs/backend-out.log',
-      log_date_format: 'YYYY-MM-DD HH:mm:ss Z',
-      merge_logs: true,
-      autorestart: true,
-      watch: false,
-      max_restarts: 10,
-      min_uptime: '10s'
-    },
-    {
-      name: 'dasha-voip-frontend',
-      script: 'npx',
-      args: 'vite preview --port $FRONTEND_PORT --host 0.0.0.0',
-      cwd: '$APP_DIR/frontend',
-      user: '$APP_USER',
-      instances: 1,
-      exec_mode: 'fork',
-      env: {
-        NODE_ENV: 'production'
-      },
-      // Memory optimization
-      max_memory_restart: '150M',
-      node_args: '--max-old-space-size=100',
-      error_file: '$APP_DIR/logs/frontend-error.log',
-      out_file: '$APP_DIR/logs/frontend-out.log',
       log_date_format: 'YYYY-MM-DD HH:mm:ss Z',
       merge_logs: true,
       autorestart: true,
@@ -380,10 +343,10 @@ V1_RUNNING=false
 if sudo -u "$APP_USER" pm2 list | grep -q "dasha-voip-backend.*online"; then
     V1_RUNNING=true
     echo -e "${YELLOW}Found running v1 processes, stopping them...${NC}"
-    sudo -u "$APP_USER" pm2 stop dasha-voip-backend dasha-voip-frontend 2>/dev/null || true
+    sudo -u "$APP_USER" pm2 stop dasha-voip-backend 2>/dev/null || true
     sleep 2
-    sudo -u "$APP_USER" pm2 delete dasha-voip-backend dasha-voip-frontend 2>/dev/null || true
-    echo -e "${GREEN}✓ v1 processes stopped and removed${NC}"
+    sudo -u "$APP_USER" pm2 delete dasha-voip-backend 2>/dev/null || true
+    echo -e "${GREEN}✓ v1 backend process stopped and removed${NC}"
     echo -e "${YELLOW}Note: v1 files are safe in ${V1_DIR}${NC}"
 else
     echo -e "${GREEN}No existing processes found${NC}"
@@ -398,7 +361,7 @@ sudo -u "$APP_USER" pm2 save
 # Wait a moment for services to start
 sleep 3
 
-# Check if services are running
+# Check if backend service is running
 if sudo -u "$APP_USER" pm2 list | grep -q "dasha-voip-backend.*online"; then
     echo -e "${GREEN}Backend service started successfully${NC}"
 else
@@ -406,12 +369,7 @@ else
     echo -e "${YELLOW}Check logs: sudo -u $APP_USER pm2 logs dasha-voip-backend${NC}"
 fi
 
-if sudo -u "$APP_USER" pm2 list | grep -q "dasha-voip-frontend.*online"; then
-    echo -e "${GREEN}Frontend service started successfully${NC}"
-else
-    echo -e "${RED}Warning: Frontend service may not have started properly${NC}"
-    echo -e "${YELLOW}Check logs: sudo -u $APP_USER pm2 logs dasha-voip-frontend${NC}"
-fi
+echo -e "${GREEN}Frontend is served by nginx (static files from $APP_DIR/frontend/dist)${NC}"
 
 # Create rollback script
 echo -e "${YELLOW}Creating rollback script...${NC}"
@@ -427,8 +385,8 @@ echo "🔄 Rolling back to v1..."
 
 # Stop v2 processes
 echo "Stopping v2 processes..."
-sudo -u "$APP_USER" pm2 stop dasha-voip-backend dasha-voip-frontend 2>/dev/null || true
-sudo -u "$APP_USER" pm2 delete dasha-voip-backend dasha-voip-frontend 2>/dev/null || true
+sudo -u "$APP_USER" pm2 stop dasha-voip-backend 2>/dev/null || true
+sudo -u "$APP_USER" pm2 delete dasha-voip-backend 2>/dev/null || true
 
 # Start v1 processes
 if [ -f "$V1_DIR/ecosystem.config.js" ]; then
@@ -459,7 +417,7 @@ if [ -d "$V1_DIR" ]; then
     echo -e "v1 Application directory: ${GREEN}$V1_DIR${NC} (preserved)"
 fi
 echo -e "Backend URL: ${GREEN}http://localhost:$BACKEND_PORT${NC}"
-echo -e "Frontend URL: ${GREEN}http://localhost:$FRONTEND_PORT${NC}"
+echo -e "Frontend URL: ${GREEN}http://localhost${NC} (served by nginx from static files)"
 echo ""
 echo -e "${YELLOW}IMPORTANT NEXT STEPS:${NC}"
 echo ""
@@ -474,10 +432,9 @@ echo "   ${GREEN}cd $APP_DIR/backend${NC}"
 echo "   ${GREEN}sudo -u $APP_USER npx prisma db push${NC}"
 echo "   ${YELLOW}This will create all tables in your new database${NC}"
 echo ""
-echo "3. Edit frontend API URL (if needed):"
-echo "   ${GREEN}sudo nano $APP_DIR/frontend/.env${NC}"
-echo "   - Update VITE_API_URL with your server's IP/domain"
-echo "   - Then rebuild: cd $APP_DIR/frontend && sudo -u $APP_USER npm run build"
+echo "3. Rebuild frontend if you changed .env.production:"
+echo "   ${GREEN}cd $APP_DIR/frontend && sudo -u $APP_USER npm run build${NC}"
+echo "   ${YELLOW}Note: Frontend is served by nginx from $APP_DIR/frontend/dist${NC}"
 echo ""
 echo "4. Restart services:"
 echo "   ${GREEN}sudo dasha-voip restart${NC}"
