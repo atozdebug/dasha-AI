@@ -95,6 +95,20 @@ export default function CampaignDetailsPage() {
   const [loadingContacts, setLoadingContacts] = useState<Record<number, boolean>>({});
   const [expandedContacts, setExpandedContacts] = useState<Set<number>>(new Set());
 
+  // Filter state
+  const [filters, setFilters] = useState({
+    phone: '',
+    callStatus: '',
+    contactStatus: '',
+    startDate: '',
+    endDate: '',
+    minDuration: '',
+    maxDuration: '',
+  });
+
+  // Transcript modal state
+  const [transcriptModal, setTranscriptModal] = useState<{ logId: number; transcript: string } | null>(null);
+
   useEffect(() => {
     if (id) {
       loadCampaignDetails();
@@ -386,6 +400,65 @@ export default function CampaignDetailsPage() {
     return `${mins}m ${secs}s`;
   };
 
+  // Filter contacts based on current filters
+  const filteredContacts = contacts.filter((contact) => {
+    if (filters.phone && !contact.phone.toLowerCase().includes(filters.phone.toLowerCase())) {
+      return false;
+    }
+    if (filters.contactStatus && contact.call_status !== filters.contactStatus) {
+      return false;
+    }
+    if (filters.startDate && contact.last_attempt_at) {
+      const attemptDate = new Date(contact.last_attempt_at);
+      const startDate = new Date(filters.startDate);
+      if (attemptDate < startDate) return false;
+    }
+    if (filters.endDate && contact.last_attempt_at) {
+      const attemptDate = new Date(contact.last_attempt_at);
+      const endDate = new Date(filters.endDate);
+      if (attemptDate > endDate) return false;
+    }
+    return true;
+  });
+
+  // Filter call logs based on current filters
+  const filteredCallLogs = callLogs.filter((log) => {
+    if (filters.phone && log.contact?.phone && !log.contact.phone.toLowerCase().includes(filters.phone.toLowerCase())) {
+      return false;
+    }
+    if (filters.callStatus && log.status !== filters.callStatus) {
+      return false;
+    }
+    // Contact status filter
+    if (filters.contactStatus && log.contact?.call_status !== filters.contactStatus) {
+      return false;
+    }
+    // Duration filters
+    if (filters.minDuration) {
+      const minDuration = parseInt(filters.minDuration);
+      if (!isNaN(minDuration) && log.duration_seconds < minDuration) {
+        return false;
+      }
+    }
+    if (filters.maxDuration) {
+      const maxDuration = parseInt(filters.maxDuration);
+      if (!isNaN(maxDuration) && log.duration_seconds > maxDuration) {
+        return false;
+      }
+    }
+    if (filters.startDate) {
+      const logDate = log.started_at ? new Date(log.started_at) : new Date(log.timestamp);
+      const startDate = new Date(filters.startDate);
+      if (logDate < startDate) return false;
+    }
+    if (filters.endDate) {
+      const logDate = log.finished_at ? new Date(log.finished_at) : (log.started_at ? new Date(log.started_at) : new Date(log.timestamp));
+      const endDate = new Date(filters.endDate);
+      if (logDate > endDate) return false;
+    }
+    return true;
+  });
+
   if (loading) {
     return (
       <div className="min-h-screen bg-gray-50 py-3 px-4">
@@ -537,7 +610,7 @@ export default function CampaignDetailsPage() {
                     : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
                 } whitespace-nowrap py-2 px-1 border-b-2 font-medium text-xs transition-colors duration-200`}
               >
-                Contacts ({contacts.length})
+                Contacts ({filteredContacts.length})
               </button>
               <button
                 onClick={() => setActiveTab('logs')}
@@ -547,15 +620,154 @@ export default function CampaignDetailsPage() {
                     : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
                 } whitespace-nowrap py-2 px-1 border-b-2 font-medium text-xs transition-colors duration-200`}
               >
-                Call Logs ({callLogs.length})
+                Call Logs ({filteredCallLogs.length})
               </button>
             </nav>
           </div>
 
+          {/* Global Filter Section */}
+          {(activeTab === 'contacts' || activeTab === 'logs') && (
+            <div className="mb-4 p-3 bg-gray-50 rounded-lg border border-gray-200">
+              <div className="flex items-center justify-between mb-2">
+                <h3 className="text-xs font-semibold text-gray-700">Filters</h3>
+                <button
+                  onClick={() => setFilters({ phone: '', callStatus: '', contactStatus: '', startDate: '', endDate: '', minDuration: '', maxDuration: '' })}
+                  className="text-xs text-gray-600 hover:text-gray-900 underline"
+                >
+                  Clear All
+                </button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6 gap-3">
+                {/* Phone Number Filter */}
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Phone Number</label>
+                  <input
+                    type="text"
+                    value={filters.phone}
+                    onChange={(e) => setFilters({ ...filters, phone: e.target.value })}
+                    placeholder="Search phone..."
+                    className="w-full px-2 py-1.5 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                  />
+                </div>
+
+                {/* Status Filter for Call Logs */}
+                {activeTab === 'logs' && (
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">Call Status</label>
+                    <select
+                      value={filters.callStatus}
+                      onChange={(e) => setFilters({ ...filters, callStatus: e.target.value })}
+                      className="w-full px-2 py-1.5 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                    >
+                      <option value="">All Statuses</option>
+                      <option value="initiated">Initiated</option>
+                      <option value="connected">Connected</option>
+                      <option value="failed">Failed</option>
+                    </select>
+                  </div>
+                )}
+
+                {/* Contact Status Filter for Call Logs */}
+                {activeTab === 'logs' && (
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">Contact Status</label>
+                    <select
+                      value={filters.contactStatus}
+                      onChange={(e) => setFilters({ ...filters, contactStatus: e.target.value })}
+                      className="w-full px-2 py-1.5 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                    >
+                      <option value="">All Statuses</option>
+                      <option value="finished">Finished</option>
+                      <option value="failed">Failed</option>
+                      <option value="voicemail">Voicemail</option>
+                      <option value="unavailable">Unavailable</option>
+                      <option value="in_progress">In Progress</option>
+                      <option value="queued_in_dasha">Queued in Dasha</option>
+                      <option value="added_in_queue">Added in Queue</option>
+                    </select>
+                  </div>
+                )}
+
+                {/* Status Filter for Contacts */}
+                {activeTab === 'contacts' && (
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">Contact Status</label>
+                    <select
+                      value={filters.contactStatus}
+                      onChange={(e) => setFilters({ ...filters, contactStatus: e.target.value })}
+                      className="w-full px-2 py-1.5 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                    >
+                      <option value="">All Statuses</option>
+                      <option value="added_in_queue">Added in Queue</option>
+                      <option value="queued_in_dasha">Queued in Dasha</option>
+                      <option value="in_progress">In Progress</option>
+                      <option value="finished">Finished</option>
+                      <option value="failed">Failed</option>
+                      <option value="voicemail">Voicemail</option>
+                      <option value="unavailable">Unavailable</option>
+                    </select>
+                  </div>
+                )}
+
+                {/* Start Date Filter */}
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Start Date</label>
+                  <input
+                    type="datetime-local"
+                    value={filters.startDate}
+                    onChange={(e) => setFilters({ ...filters, startDate: e.target.value })}
+                    className="w-full px-2 py-1.5 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                  />
+                </div>
+
+                {/* End Date Filter */}
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">End Date</label>
+                  <input
+                    type="datetime-local"
+                    value={filters.endDate}
+                    onChange={(e) => setFilters({ ...filters, endDate: e.target.value })}
+                    className="w-full px-2 py-1.5 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                  />
+                </div>
+
+                {/* Min Duration Filter - Only for Call Logs */}
+                {activeTab === 'logs' && (
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">Min Duration (sec)</label>
+                    <input
+                      type="number"
+                      value={filters.minDuration}
+                      onChange={(e) => setFilters({ ...filters, minDuration: e.target.value })}
+                      placeholder="e.g., 30"
+                      min="0"
+                      className="w-full px-2 py-1.5 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                    />
+                  </div>
+                )}
+
+                {/* Max Duration Filter - Only for Call Logs */}
+                {activeTab === 'logs' && (
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">Max Duration (sec)</label>
+                    <input
+                      type="number"
+                      value={filters.maxDuration}
+                      onChange={(e) => setFilters({ ...filters, maxDuration: e.target.value })}
+                      placeholder="e.g., 300"
+                      min="0"
+                      className="w-full px-2 py-1.5 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Contacts Tab */}
           {activeTab === 'contacts' && (
             <div>
-              {contacts.length === 0 ? (
+              {filteredContacts.length === 0 ? (
                 <div className="text-center py-12">
                   <svg className="mx-auto h-12 w-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
@@ -585,7 +797,7 @@ export default function CampaignDetailsPage() {
                       </tr>
                     </thead>
                     <tbody className="bg-white divide-y divide-gray-200">
-                      {contacts.map((contact) => (
+                      {filteredContacts.map((contact) => (
                         <tr key={contact.id} className="hover:bg-gray-50 transition-colors duration-150">
                           <td className="px-3 py-2 whitespace-nowrap text-xs font-medium text-gray-900">
                             {contact.name || <span className="text-gray-400 italic">No name</span>}
@@ -896,7 +1108,7 @@ export default function CampaignDetailsPage() {
           {/* Call Logs Tab */}
           {activeTab === 'logs' && (
             <div>
-              {callLogs.length === 0 ? (
+              {filteredCallLogs.length === 0 ? (
                 <div className="text-center py-12">
                   <svg className="mx-auto h-12 w-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
@@ -935,7 +1147,7 @@ export default function CampaignDetailsPage() {
                       </tr>
                     </thead>
                     <tbody className="bg-white divide-y divide-gray-200">
-                      {callLogs.map((log) => (
+                      {filteredCallLogs.map((log) => (
                         <tr key={log.id} className="hover:bg-gray-50 transition-colors duration-150">
                           <td className="px-3 py-2 whitespace-nowrap text-xs text-gray-600">
                             {log.started_at ? formatDate(log.started_at) : <span className="text-gray-400">-</span>}
@@ -971,7 +1183,19 @@ export default function CampaignDetailsPage() {
                             )}
                           </td>
                           <td className="px-3 py-2 text-xs font-medium">
-                            <div className="flex items-center space-x-3">
+                            <div className="flex items-center space-x-2 flex-wrap gap-2">
+                              {log.transcript_available && log.transcript && (
+                                <button
+                                  onClick={() => setTranscriptModal({ logId: log.id, transcript: log.transcript! })}
+                                  className="inline-flex items-center px-2 py-0.5 text-xs font-medium text-gray-700 bg-gray-100 border border-gray-300 rounded-lg hover:bg-gray-200 transition-all duration-200"
+                                  title="View transcript"
+                                >
+                                  <svg className="w-4 h-4 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                                  </svg>
+                                  Transcript
+                                </button>
+                              )}
                               {log.inspector_url && (
                                 <a
                                   href={log.inspector_url}
@@ -1007,7 +1231,7 @@ export default function CampaignDetailsPage() {
                                   </audio>
                                 </div>
                               )}
-                              {!log.inspector_url && !log.recording_url && (
+                              {!log.inspector_url && !log.recording_url && !log.transcript_available && (
                                 <span className="text-xs text-gray-400">-</span>
                               )}
                             </div>
@@ -1030,6 +1254,37 @@ export default function CampaignDetailsPage() {
           onConfirm={handleDeleteCampaign}
           isDeleting={isDeleting}
         />
+
+        {/* Transcript Modal */}
+        {transcriptModal && (
+          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50" onClick={() => setTranscriptModal(null)}>
+            <div className="bg-white rounded-lg p-4 max-w-3xl w-full mx-4 max-h-[80vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+              <div className="flex justify-between items-center mb-3 border-b border-gray-200 pb-2">
+                <h3 className="text-sm font-semibold text-gray-900">Call Transcript</h3>
+                <button
+                  onClick={() => setTranscriptModal(null)}
+                  className="text-gray-400 hover:text-gray-600 transition-colors"
+                  title="Close"
+                >
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </button>
+              </div>
+              <div className="bg-gray-50 p-4 rounded text-sm whitespace-pre-wrap border border-gray-200 font-mono max-h-[60vh] overflow-y-auto">
+                {transcriptModal.transcript}
+              </div>
+              <div className="mt-3 flex justify-end">
+                <button
+                  onClick={() => setTranscriptModal(null)}
+                  className="px-3 py-1.5 text-xs font-medium text-gray-700 bg-gray-100 border border-gray-300 rounded-lg hover:bg-gray-200 transition-colors"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
   );
 }
