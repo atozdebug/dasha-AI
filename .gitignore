@@ -52,3 +52,10 @@ data/
 
 
 /generated/prisma
+
+
+backend/.env copy
+backend/.env.production
+frontend/.env
+frontend/.env.production
+frontend/.env.development
